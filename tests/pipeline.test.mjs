@@ -68,6 +68,38 @@ test('buffer maps strftime segment names back to wall-clock windows', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('prune enforces the byte cap oldest-first and never deletes the newest segment', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'buf-'));
+  try {
+    const names = ['seg_20261121-190000.ts', 'seg_20261121-190004.ts', 'seg_20261121-190008.ts', 'seg_20261121-190012.ts'];
+    for (const n of names) writeFileSync(join(dir, n), 'x'.repeat(1000));
+    const now = new Date(2026, 10, 21, 19, 0, 16).getTime();
+
+    // 4000 B on disk, all inside retainSec: only the byte cap can act.
+    const b = new StreamBuffer('ch', { dir, retainSec: 900, maxBytes: 2500 });
+    const removed = b.prune(now);
+    assert.deepStrictEqual(removed.map(p => p.split('/').pop()), names.slice(0, 2));
+    assert.strictEqual(b.segments().length, 2);
+
+    // A cap below one segment still keeps the file ffmpeg is writing.
+    const tiny = new StreamBuffer('ch', { dir, retainSec: 900, maxBytes: 1 });
+    tiny.prune(now);
+    assert.deepStrictEqual(tiny.segments().map(s => s.path.split('/').pop()), [names[3]]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('prune still drops segments older than retainSec', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'buf-'));
+  try {
+    writeFileSync(join(dir, 'seg_20261121-190000.ts'), 'x'.repeat(100));
+    writeFileSync(join(dir, 'seg_20261121-190100.ts'), 'x'.repeat(100));
+    const now = new Date(2026, 10, 21, 19, 1, 10).getTime();
+    const removed = new StreamBuffer('ch', { dir, retainSec: 5 }).prune(now);
+    assert.strictEqual(removed.length, 1);
+    assert.match(removed[0], /190000/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('headline wraps without breaking words, and refuses impossible ones', () => {
   const fit = layoutHeadline('CHAT LOST IT AT THIS GTA 6 MOMENT', { maxWidth: 960 });
   assert.ok(fit.lines.length <= 3);
