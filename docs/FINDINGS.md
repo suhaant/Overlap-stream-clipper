@@ -877,3 +877,78 @@ one labelling scheme, so the comparison holds), the latency and capacity
 numbers, the model being statistically indistinguishable from the heuristic in
 *both* framings, and the live-run infrastructure. What dies is the ceiling
 argument and every inference drawn from it.
+
+## Recall is signal-limited, not budget-limited
+
+The detector catches about a quarter of the moments viewers clip. Two causes
+would call for opposite work: the scorer ranks real moments highly but the
+threshold gates them out (a dial), or real moments do not score highly at all
+(months of feature work). Every rate swept so far went *downward* from 6/hour,
+which cannot distinguish them — lowering a budget hurts recall either way.
+
+### Sweeping upward
+
+```
+ rate/h  precision   recall   caught   fires   recall per 1000 extra fires
+      2      0.106    0.022       23     217       -
+      6      0.107    0.063       67     629    0.11
+     12      0.079    0.091       97   1,223    0.04
+     24      0.063    0.127      135   2,145    0.04
+     48      0.042    0.137      146   3,462    0.02
+```
+
+Eight times the fires buys **twice** the recall and halves precision. The
+marginal return falls from 0.11 to 0.02 per thousand fires. Firing more is not
+the answer; the moments are not being gated out, they are not being seen.
+
+### Where real moments actually score
+
+For every real moment, the best score anywhere within 3s, as a percentile of
+that channel's own score distribution. Split by press count, because "one
+person idly clipped this" and "twenty people clipped this" are different
+claims and only the second one matters:
+
+```
+tier             n  99.5-100   99-99.5     95-99     90-95     50-90  below 50
+10+ presses     15      0.0%     13.3%      6.7%     13.3%     40.0%     26.7%
+5-9 presses     53      1.9%      1.9%     18.9%     13.2%     47.2%     17.0%
+2-4 presses    276      5.1%      2.9%     17.0%     12.3%     43.1%     19.6%
+1 press        512      1.4%      2.3%     11.1%      9.6%     46.1%     29.5%
+```
+
+**The confound does not explain it.** Moments that ten or more people
+independently clipped are *still* mostly invisible: two thirds score below
+their channel's 90th percentile, and **more than a quarter score below its
+median**. A moment below the median cannot be caught by any threshold that
+does not also fire on half the stream.
+
+Only 22.1% of moments five or more people clipped reach their channel's top
+5%, against 14.8% for single-press clips. The signal is better for strong
+moments, but only slightly, and nowhere near enough.
+
+(`10+ presses` is n=15 and the band percentages there are coarse. The pattern
+holds consistently across all four tiers, which is what makes it credible
+rather than any single row.)
+
+A further **211 of 1,067 moments had no scored window within 3s at all** —
+chat was too thin to build a feature row. One in five clipped moments happens
+while chat is quiet enough that a chat-only detector has, by construction,
+nothing to say.
+
+### What this means
+
+**Most clip-worthy moments do not produce a chat spike.** Someone clips a nice
+shot, a good line, a small fail, without eighty people typing at once. Chat
+convergence finds mass reactions, and mass reactions are a minority of what
+gets clipped.
+
+So chat-only detection is a **high-precision, low-recall instrument with a
+ceiling well below "catch most clips"**, and that ceiling is a property of the
+signal, not of this implementation. No threshold, feature set or model
+trained on chat alone gets past it.
+
+The honest product shape follows: chat is a cheap real-time trigger for the
+eruptions, not a replacement for watching the video. Raising recall needs a
+second signal. The cheapest available one is already recorded — audio energy
+in the rolling buffer, which catches the streamer reacting, a different
+population of moments from the crowd reacting, and costs no model at all.

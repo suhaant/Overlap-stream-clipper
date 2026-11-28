@@ -25,7 +25,8 @@
     "compare-live": "node tools/compare-live.mjs",
     "ceiling": "node tools/precision-ceiling.mjs",
     "check-fires": "node tools/check-fires.mjs",
-    "export-benchmark": "node tools/export-benchmark.mjs"
+    "export-benchmark": "node tools/export-benchmark.mjs",
+    "recall-diagnosis": "node tools/recall-diagnosis.mjs"
   },
   "engines": {
     "node": ">=22"
