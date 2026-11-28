@@ -166,6 +166,8 @@ the same way a reaction does, and is recognisable in the window text.
   title it.
 - **Buffer cost is real.** Continuous stream-copy recording per channel is cheap in CPU
   but not free in bandwidth or disk, and it scales linearly with monitored channels.
+  Each channel's ring is bounded by time (`retainSec`, 900 s) *and* bytes (`maxBytes`,
+  1.5 GB), so a stalled prune or a raised window cannot fill the disk.
 - **Stream-delay calibration.** Our ingest latency and the average viewer's player
   latency are close but not identical; the offset is a per-channel calibration, not a
   constant.

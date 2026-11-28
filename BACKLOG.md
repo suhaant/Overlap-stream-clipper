@@ -6,9 +6,10 @@ Tick items off, and add new ones as they surface.
 
 ## Correctness and robustness
 - [ ] Twitch HLS manifest tokens expire mid-stream; detect the failure and re-resolve via yt-dlp instead of silently recording nothing
-- [ ] Buffer has no disk ceiling — add a byte cap alongside `retainSec`, and a test
+- [x] Buffer has no disk ceiling — add a byte cap alongside `retainSec`, and a test
 - [ ] Detect and drop duplicate clips when one moment opens two spikes across the refractory boundary
 - [ ] `stream.online` / `stream.offline` handling: a chat socket connects happily to an offline channel and sits silent, so liveness must not be inferred from a successful join
+- [ ] Pass `maxBytes` from the per-channel config once the config-file item lands; budget `maxBytes x channels` against free disk at startup
 - [ ] Reconnect hardening: exponential backoff is in place but untested against a forced disconnect
 - [ ] Commit replay fixtures so the detector tests run without live data
 
