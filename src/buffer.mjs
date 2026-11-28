@@ -21,11 +21,19 @@ import { ffmpegBin } from './ffmpeg.mjs';
  * timestamps onto files is arithmetic rather than bookkeeping.
  */
 export class StreamBuffer {
-  constructor(channel, { dir, segmentSec = 4, retainSec = 900 } = {}) {
+  constructor(channel, { dir, segmentSec = 4, retainSec = 900, maxBytes = 1.5e9 } = {}) {
     this.channel = channel;
     this.dir = dir || `buffer/${channel}`;
     this.segmentSec = segmentSec;
     this.retainSec = retainSec;
+    // retainSec bounds time, not size, and disk is what actually runs out. Source
+    // quality Twitch video is ~6 Mbps (Twitch's own ceiling for partners), so the
+    // default 900 s window is ~675 MB -- but a raised retainSec, a higher-bitrate
+    // source, or a prune timer that stalls would grow the ring without bound
+    // while ffmpeg keeps writing. 1.5 GB is ~2x the default window at the ceiling:
+    // headroom for normal use, a hard stop for abnormal use. Per channel, so N
+    // channels need N x this.
+    this.maxBytes = maxBytes;
     this.proc = null;
     this.manifest = null;
   }
@@ -90,11 +98,37 @@ export class StreamBuffer {
       }));
   }
 
-  prune() {
-    const cutoff = Date.now() - this.retainSec * 1000;
-    for (const s of this.segments()) {
-      if (s.endMs < cutoff) { try { unlinkSync(s.path); } catch {} }
+  /**
+   * Delete segments past `retainSec`, then the oldest survivors until the ring
+   * fits in `maxBytes`. Returns the paths removed.
+   *
+   * The newest segment is never removed, whatever the cap says: ffmpeg is still
+   * writing it, and a cap smaller than one segment must degrade to "keep the
+   * latest" rather than delete a file out from under the writer.
+   */
+  prune(now = Date.now()) {
+    const cutoff = now - this.retainSec * 1000;
+    const removed = [];
+    const drop = s => { try { unlinkSync(s.path); removed.push(s.path); } catch {} };
+
+    const segs = this.segments();
+    const live = [];
+    for (const s of segs) (s.endMs < cutoff ? drop : (x => live.push(x)))(s);
+
+    let total = 0;
+    const sizes = new Map();
+    for (const s of live) {
+      let size = 0;
+      try { size = statSync(s.path).size; } catch {}
+      sizes.set(s, size);
+      total += size;
     }
+    // `live` is oldest-first, so the cap eats history, never the present.
+    for (let i = 0; total > this.maxBytes && i < live.length - 1; i++) {
+      drop(live[i]);
+      total -= sizes.get(live[i]);
+    }
+    return removed;
   }
 
   /**
