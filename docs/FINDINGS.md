@@ -952,3 +952,69 @@ eruptions, not a replacement for watching the video. Raising recall needs a
 second signal. The cheapest available one is already recorded — audio energy
 in the rolling buffer, which catches the streamer reacting, a different
 population of moments from the crowd reacting, and costs no model at all.
+
+## Audio loudness is not the second signal
+
+Chat-only recall is capped by the signal, so the proposed fix was a second
+one: audio energy, catching the streamer reacting rather than the crowd.
+Measured before building it.
+
+Clip-press moments against matched control windows from the same VOD, loudness
+rise over each window's own floor (EBU R128 momentary, so the measure is
+relative and survives different microphones and compressors):
+
+```
+                      n     mean      p25      p50      p75      p90
+clipped moments      132    12.71     7.18    12.06    17.08    21.56
+control windows      140    11.87     6.86    11.03    15.47    20.19
+
+difference of means 0.84 LU        Cohen's d 0.119
+```
+
+**There is no separation.** A clipped moment is 0.84 LU louder than a random
+window on the same stream, which is inaudible and useless. At a threshold
+firing on 10% of ordinary windows, audio alone catches 15.2% of moments —
+against the 10% that firing at random would catch.
+
+A first pass at n=37 with a ±5s peak window gave d=0.102. This run is 3.5×
+the sample with ±10s, in case VOD alignment error was hiding a real effect by
+looking in the wrong seconds. d moved from 0.102 to 0.119. At n=132/140 the
+interval on d is roughly [-0.12, 0.36], so a moderate effect is now excluded.
+
+Widening the peak window also lets *control* windows find louder maxima, so it
+works against finding an effect, not for it. The null is conservative.
+
+**What this does and does not rule out.** It rules out loudness. It does not
+rule out audio: laughter, speech onset, spectral novelty and silence-then-burst
+are different features and the null on volume is weak evidence about them. What
+it does say is that the cheap version — the one needing no model — does not
+work, so audio stops being the obvious next move and becomes a research project
+of its own.
+
+`tools/audio-probe.mjs` is kept because the harness is the reusable part: it
+can test any audio feature against real labelled moments in about ninety
+seconds per channel.
+
+**Twitch mutes VOD audio over copyrighted music**, heavily: 918 muted segments
+on bratishkinoff, 754 on kyedae, 612 on ohnepixel, 10-20% of each VOD. This
+does not affect production, where audio comes from the live buffer, but it
+punches holes in any VOD-based evaluation, and the holes are unlikely to be
+random — music plays during exactly the segments a hype moment might occupy.
+
+### Where this leaves recall
+
+Three honest options, none of them cheap:
+
+1. **Smarter audio features.** Real work, uncertain payoff, now with a harness
+   to test them quickly.
+2. **Video.** Expensive, and it is what the incumbents already do.
+3. **Stop chasing recall**, on the grounds that it may be the wrong metric.
+
+Option 3 deserves stating properly rather than as a consolation. Recall here
+is measured against *every moment anyone clipped*, including the 48% that one
+person clipped once. A streamer does not need all sixty moments from a six-hour
+stream; they need five or ten good ones posted without effort. At 6 fires/hour
+and the ~40% precision measured live, six hours yields around fourteen real
+moments — far more than anyone posts. **"Did we give the streamer enough good
+clips" is a different question from "what share of all clips did we find", and
+the product only needs the first.**
