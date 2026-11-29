@@ -1018,3 +1018,55 @@ and the ~40% precision measured live, six hours yields around fourteen real
 moments — far more than anyone posts. **"Did we give the streamer enough good
 clips" is a different question from "what share of all clips did we find", and
 the product only needs the first.**
+
+## Most big channels restrict their chat, and viewer count hides it
+
+A 45-minute live run on nickeh30 produced nothing at all. Not few clips —
+zero fires, and no calibration either, because calibration needs scored
+history and nothing was ever scorable. The channel had 8,319 viewers.
+
+It had **three messages in two and a half minutes**. ohnepixel, probed the
+same evening, ran at 284. The chat client was fine; the channel was not.
+
+ROOMSTATE says why outright, and the answer generalises:
+
+```
+viewers  channel          chatters  restrictions
+ 31,005  ohnepixel             100  (none)
+ 11,713  cohhcarnage            18  followers-only 5m
+ 10,784  nickeh30                8  subs-only, followers-only 30m, slow 30s
+  4,911  missmikkaa              7  (none)
+  3,371  saruei                  5  followers-only 1440m
+  2,740  loya                    2  followers-only
+  1,934  sunglitters             9  (none)
+  1,761  dansgaming              6  (none)
+```
+
+**Five of eight large English channels restrict posting**, and the heaviest
+restrictions are on the biggest ones — exactly where a clipping tool would
+expect its best signal. nickeh30 stacks three at once. saruei requires 24
+hours of following.
+
+Nothing in the Helix `streams` response exposes this. A channel chosen on
+viewer count can be completely unreadable, which is how a whole test run got
+spent on one.
+
+**This decides who a chat-only product can serve.** Not "big streamers" —
+streamers whose chat is open. That is a different and smaller set, it is not
+predictable from audience size, and it is checkable in twenty seconds before
+onboarding anyone.
+
+`npm run live-now -- --probe` reports the rate and the flags.
+
+### A measurement bug worth recording
+
+The first version of that probe reported ohnepixel at 54 msg/min while a
+standalone probe of the same channel said 284. Probing several channels in a
+row stalls this process enough that a 25-second timer fired at 87 seconds, so
+every wall-clock rate was wrong by whatever the stall happened to be.
+
+The fix is to stop using our clock. Every message carries `tmi-sent-ts`,
+stamped at Twitch, and the rate is now the message count over the span those
+timestamps cover. This is the second time in this project that a number was
+wrong because two clocks were mixed; the first was feature windows drifting
+against `tmi-sent-ts` in `watch.mjs`.

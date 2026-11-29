@@ -13,6 +13,68 @@ import { readFileSync, existsSync } from 'node:fs';
 import { loadEnv } from '../src/env.mjs';
 loadEnv();
 import { helix } from '../src/twitch-api.mjs';
+import { TwitchChat } from '../src/chat.mjs';
+import { MIN_MESSAGES } from '../src/windowrow.mjs';
+
+/**
+ * Sample a channel's real chat rate, and ask Twitch why it is what it is.
+ *
+ * Viewer count does not predict chat volume. nickeh30 had 8,319 viewers and
+ * produced three messages in two and a half minutes, while ohnepixel at
+ * 27,254 produced 284 a minute. A chat-only detector is blind on the first
+ * and fine on the second, and nothing in the Helix streams response tells
+ * them apart, so a channel picked on viewers alone can waste a whole test
+ * run. One did.
+ *
+ * Two things this gets right that the first version did not. The clock starts
+ * at the first message, not at connect: the WebSocket handshake, IRC auth and
+ * JOIN take seconds, and counting those as dead air reported ohnepixel at 54
+ * msg/min when it was running at 284. And it reads ROOMSTATE, which names the
+ * restriction outright -- subs-only, followers-only, slow mode -- instead of
+ * inferring it from a low number.
+ */
+function roomFlags(line) {
+  const tags = Object.fromEntries((line.split(' ')[0] ?? '').replace(/^@/, '')
+    .split(';').map(p => p.split('=')));
+  const on = [];
+  if (tags['subs-only'] === '1') on.push('subs-only');
+  if (tags['emote-only'] === '1') on.push('emote-only');
+  if (tags.r9k === '1') on.push('unique-only');
+  if (Number(tags['followers-only']) >= 0) on.push(`followers-only${Number(tags['followers-only']) ? ` ${tags['followers-only']}m` : ''}`);
+  if (Number(tags.slow) > 0) on.push(`slow ${tags.slow}s`);
+  return on;
+}
+
+async function chatRate(login, ms = 25_000) {
+  return new Promise((resolve) => {
+    const seen = [];
+    let flags = null, chat;
+    try { chat = new TwitchChat(login).connect(); } catch { return resolve(null); }
+    chat.on('error', () => {});
+    chat.on('roomstate', (line) => { if (!flags) flags = roomFlags(line); });
+    chat.on('message', (m) => seen.push(m));
+    setTimeout(() => {
+      try { chat.close(); } catch {}
+      /**
+       * Rate from Twitch's own timestamps, never from our clock.
+       *
+       * Probing several channels in a row stalls this process badly enough
+       * that a 25s timer fired at 87s, which made the same channel read 350
+       * msg/min standalone and 8 inside the loop. `tmi-sent-ts` is stamped at
+       * Twitch and is immune to whatever this process is doing.
+       */
+      const ts = seen.map(m => m.t).sort((a, b) => a - b);
+      const spanMs = ts.length >= 2 ? ts[ts.length - 1] - ts[0] : 0;
+      resolve({
+        perMin: spanMs > 2000 ? seen.length / (spanMs / 60_000) : null,
+        messages: seen.length,
+        chatters: new Set(seen.map(m => m.user)).size,
+        flags: flags ?? [],
+      });
+    }, ms);
+  });
+}
+
 
 const args = process.argv.slice(2);
 const cfg = JSON.parse(readFileSync('channels.json', 'utf8'));
@@ -21,11 +83,27 @@ const trained = new Set(existsSync('data/model.json')
   : []);
 
 const mins = (s) => Math.round((Date.now() - new Date(s).getTime()) / 60000);
-const show = (rows) => {
+const PROBE = args.includes('--probe');
+const show = async (rows) => {
   for (const s of rows) {
     const mark = trained.has(s.user_login) ? 'IN TRAINING SET' : 'held out';
+    let chat = '';
+    if (PROBE) {
+      const r = await chatRate(s.user_login);
+      // Below the gate there is nothing to score: buildRow needs MIN_MESSAGES
+      // in its shortest window, so a channel under ~75/min cannot sustain one.
+      // buildRow needs MIN_MESSAGES inside its shortest (4s) window, so a
+      // channel has to sustain roughly 75/min before there is anything to
+      // score at all.
+      const usable = r?.perMin != null && r.perMin >= MIN_MESSAGES * 15;
+      chat = r
+        ? `  ${(r.perMin == null ? '   ?' : String(Math.round(r.perMin)).padStart(4))} msg/min ` +
+          `${String(r.chatters).padStart(3)} chatters  ${usable ? 'usable  ' : 'TOO QUIET'}` +
+          `${r.flags.length ? ' ' + r.flags.join(', ') : ''}`
+        : '  (probe failed)';
+    }
     console.log(`${String(s.viewer_count).padStart(7)}  ${s.user_login.padEnd(22)} ` +
-      `${String(mins(s.started_at)).padStart(5)}m  ${mark.padEnd(16)}${s.game_name} [${s.language}]`);
+      `${String(mins(s.started_at)).padStart(5)}m  ${mark.padEnd(16)}${chat}`);
   }
 };
 
@@ -42,7 +120,7 @@ if (args.includes('--game')) {
   }
   const en = [...seen.values()].filter(s => s.language === 'en').sort((a, b) => b.viewer_count - a.viewer_count);
   console.log(`${en.length} English streams live in ${cfg.game}\n`);
-  show(en.slice(0, 20));
+  await show(en.slice(0, PROBE ? 8 : 20));
 } else {
   const logins = cfg.channels.filter(c => c.record !== false).map(c => c.login);
   const out = [];
@@ -52,5 +130,5 @@ if (args.includes('--game')) {
   }
   out.sort((a, b) => b.viewer_count - a.viewer_count);
   console.log(`${out.length} of ${logins.length} recorded channels live now\n`);
-  show(out);
+  await show(out);
 }
