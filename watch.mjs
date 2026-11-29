@@ -7,6 +7,7 @@ import { StreamBuffer } from './src/buffer.mjs';
 import { renderClip } from './src/render.mjs';
 import { OnlineDetector, toCandidate } from './src/online.mjs';
 import { loadModel, scorerFor } from './src/score.mjs';
+import { ClipDeduper } from './src/dedupe.mjs';
 
 /**
  * End to end: watch live chat, detect the moment, cut it out of the rolling
@@ -98,7 +99,16 @@ for (const ch of channels) {
   chat.on('error', () => {});
 
   /** Shared tail: both detectors hand a candidate plus its chat window here. */
+  // One per channel: windows only collide within a single stream's footage.
+  const dedupe = new ClipDeduper();
+
   const onMoment = (spike, window, headline) => {
+    const dup = dedupe.offer(spike);
+    if (!dup.keep) {
+      console.log(`\n[${ch}] – duplicate of ${dup.duplicateOf.id} ` +
+        `(${Math.round(dup.overlapFrac * 100)}% of the footage shared), not cut`);
+      return;
+    }
     const cls = classify(window);
     const sc = USE_MODEL ? Math.round(spike.modelScore * 100) : score(spike, cls);
     const lines = chatHighlights(window);
