@@ -27,7 +27,8 @@
     "check-fires": "node tools/check-fires.mjs",
     "export-benchmark": "node tools/export-benchmark.mjs",
     "recall-diagnosis": "node tools/recall-diagnosis.mjs",
-    "audio-probe": "node tools/audio-probe.mjs"
+    "audio-probe": "node tools/audio-probe.mjs",
+    "queue": "node tools/queue.mjs"
   },
   "engines": {
     "node": ">=22"

@@ -8,6 +8,7 @@ import { renderClip } from './src/render.mjs';
 import { OnlineDetector, toCandidate } from './src/online.mjs';
 import { loadModel, scorerFor } from './src/score.mjs';
 import { ClipDeduper } from './src/dedupe.mjs';
+import { enqueue } from './src/queue.mjs';
 
 /**
  * End to end: watch live chat, detect the moment, cut it out of the rolling
@@ -135,12 +136,37 @@ for (const ch of channels) {
           tmpDir: 'clips/.captions',
           ...(CHANNEL_LAYOUT[ch] || {}),
         });
+        const why = USE_MODEL ? `p=${spike.modelScore}` : `z=${spike.peakZ}`;
         made.push({
           ch, out, kind: cls.kind, score: sc,
           // The two paths have no number in common: the heuristic reports a
           // z-score against its own baseline, the model a probability.
-          why: USE_MODEL ? `p=${spike.modelScore}` : `z=${spike.peakZ}`,
+          why,
         });
+
+        /**
+         * The clip is a candidate, not a post. It goes to the queue for a
+         * person to decide on; nothing here can reach a platform.
+         *
+         * The chat lines travel with it because they are what makes review
+         * fast -- "gg x10 | o7 x9" tells you in a second what the clip is,
+         * and they are also the evidence that selected it. Enqueue after the
+         * render rather than at detection, so the queue never holds a row
+         * pointing at an mp4 that does not exist.
+         */
+        try {
+          enqueue({
+            channel: ch, peakAt: spike.peakAt, clipPath: r.out,
+            kind: cls.kind, score: sc, why, hook: HOOKS[cls.kind] || HOOKS.unclear,
+            chatLines: lines.slice(0, 4),
+            source: USE_MODEL ? 'model' : 'heuristic',
+            durationMs: spike.durationMs,
+            clipStartAt: spike.clipStartAt, clipEndAt: spike.clipEndAt,
+          });
+          console.log(`[${ch}]   queued for review`);
+        } catch (e) {
+          console.log(`[${ch}]   could not queue: ${e.message}`);
+        }
         console.log(`[${ch}]   -> ${r.out} (${ex.segments} segments, captioned=${r.captioned})`);
         for (const warn of r.warnings) console.log(`[${ch}]   ! ${warn}`);
       } catch (e) {
@@ -207,6 +233,7 @@ for (const ch of channels) {
 
 setTimeout(() => {
   console.log(`\n=== ${made.length} clips produced ===`);
+  if (made.length) console.log('review them with: npm run queue');
   for (const m of made.sort((a, b) => b.score - a.score)) {
     console.log(`  ${String(m.score).padStart(3)}/100  ${m.kind.padEnd(9)} ${m.why.padEnd(10)} ${m.out}`);
   }
