@@ -28,7 +28,8 @@
     "export-benchmark": "node tools/export-benchmark.mjs",
     "recall-diagnosis": "node tools/recall-diagnosis.mjs",
     "audio-probe": "node tools/audio-probe.mjs",
-    "queue": "node tools/queue.mjs"
+    "queue": "node tools/queue.mjs",
+    "live-now": "node tools/live-now.mjs"
   },
   "engines": {
     "node": ">=22"
