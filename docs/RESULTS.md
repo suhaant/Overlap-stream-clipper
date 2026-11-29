@@ -118,7 +118,12 @@ channels per core             ~4,500
 decision latency              p50 3.0s   p90 8.0s   max 8.0s (hard bound)
 ```
 
-The latency is bounded by the settle window by construction, not empirically.
+The settle window bounds this only while the clock keeps ticking. It did not:
+cutting a clip shelled out synchronously, freezing the event loop so the
+detector's one-second tick stopped, and a moment on a live run committed 29.8s
+after its peak. Fixed, with a test, but the figures above were measured in
+replay where no clip is cut, so they describe the detector rather than the
+running system.
 Clips are cut retroactively from a rolling buffer, so waiting for the peak
 costs nothing but the wait.
 

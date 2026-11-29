@@ -135,6 +135,17 @@ export class StreamBuffer {
    * Concatenate the segments covering [startMs, endMs] into one file.
    * Returns the offset into that file where the requested window begins, so the
    * caller can seek without a second re-encode.
+   *
+   * ASYNC, and it matters. This used to shell out with execFileSync, which
+   * blocks the whole event loop until ffmpeg finishes -- so while a clip was
+   * being cut, the detector's one-second tick did not run and arriving chat
+   * was not read. Measured live on ohnepixel: a moment committed 29.8s after
+   * its peak, against a settle window of 8s that docs/RESULTS.md calls a hard
+   * bound. It is a hard bound only if the clock keeps ticking.
+   *
+   * The same stall also truncates the next clip, because the buffer's own
+   * pruning and segment bookkeeping are on that loop too: two of the three
+   * clips in that run were cut from a single 4-second segment.
    */
   extract(startMs, endMs, outPath) {
     const covering = this.segments().filter(s => s.startMs < endMs && s.endMs > startMs);
@@ -150,18 +161,27 @@ export class StreamBuffer {
     const listPath = `${outPath}.list`;
     writeFileSync(listPath, usable.map(s => `file '${resolve(s.path).replace(/'/g, "'\\''")}'`).join('\n'));
 
-    execFileSync(ffmpegBin(), [
-      '-hide_banner', '-loglevel', 'error', '-y',
-      '-f', 'concat', '-safe', '0', '-i', listPath,
-      '-c', 'copy', outPath,
-    ], { stdio: ['ignore', 'pipe', 'pipe'] });
-
-    try { unlinkSync(listPath); } catch {}
-    return {
+    const result = {
       path: outPath,
       offsetSec: Math.max(0, (startMs - usable[0].startMs) / 1000),
       coveredMs: usable[usable.length - 1].endMs - usable[0].startMs,
       segments: usable.length,
     };
+
+    return new Promise((resolveP, reject) => {
+      const p = spawn(ffmpegBin(), [
+        '-hide_banner', '-loglevel', 'error', '-y',
+        '-f', 'concat', '-safe', '0', '-i', listPath,
+        '-c', 'copy', outPath,
+      ], { stdio: ['ignore', 'ignore', 'pipe'] });
+      let err = '';
+      p.stderr.on('data', (d) => { err += d; });
+      p.on('error', (e) => { try { unlinkSync(listPath); } catch {} reject(e); });
+      p.on('close', (code) => {
+        try { unlinkSync(listPath); } catch {}
+        if (code === 0) resolveP(result);
+        else reject(new Error(`ffmpeg concat exited ${code}: ${err.slice(0, 200)}`));
+      });
+    });
   }
 }

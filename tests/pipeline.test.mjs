@@ -114,3 +114,34 @@ test('headline wraps without breaking words, and refuses impossible ones', () =>
   assert.ok(bad.error, 'expected an error for an unfittable word');
   assert.match(bad.error, /too long/);
 });
+
+test('cutting a clip does not block the event loop', async () => {
+  // This used to shell out with execFileSync. While ffmpeg ran, nothing else
+  // on the loop did: the detector's one-second tick stopped, arriving chat
+  // went unread, and a moment on ohnepixel committed 29.8s after its peak
+  // against a settle window documented as a hard 8s bound. The bound holds
+  // only while the clock is still ticking.
+  const dir = mkdtempSync(join(tmpdir(), 'buf-async-'));
+  try {
+    const t0 = new Date(2026, 10, 21, 19, 0, 0).getTime();
+    const stamp = (ms) => {
+      const d = new Date(ms);
+      const p = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+    };
+    // Not real media: ffmpeg will reject it. What is under test is that the
+    // call yields while it does so, not that it produces a file.
+    for (let i = 0; i < 2; i++) {
+      writeFileSync(join(dir, `seg_${stamp(t0 + i * 4000)}.ts`), Buffer.alloc(4096, 1));
+    }
+
+    const buf = new StreamBuffer('ch', { dir });
+    let ticked = 0;
+    const timer = setInterval(() => { ticked++; }, 1);
+    const out = buf.extract(t0, t0 + 8000, join(dir, 'out.ts'));
+    assert.ok(typeof out?.then === 'function', 'extract must return a promise');
+    await out.catch(() => {});      // failure is fine; blocking is not
+    clearInterval(timer);
+    assert.ok(ticked > 0, 'the event loop did not run while the clip was cut');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

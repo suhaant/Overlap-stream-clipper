@@ -120,7 +120,7 @@ for (const ch of channels) {
       const raw = `clips/.raw-${spike.id}.ts`;
       let ex;
       try {
-        ex = buffer.extract(spike.clipStartAt, spike.clipEndAt, raw);
+        ex = await buffer.extract(spike.clipStartAt, spike.clipEndAt, raw);
       } catch (e) {
         console.log(`[${ch}]   extract failed: ${e.message.slice(0, 120)}`); return;
       }
