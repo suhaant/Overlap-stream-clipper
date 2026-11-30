@@ -115,6 +115,22 @@ export class OnlineDetector {
     this.armedAt = 0;
     this.firedAt = -Infinity;
     this.lastTick = -Infinity;
+    this.quietUntil = -Infinity;
+  }
+
+  /**
+   * Go deaf until `t`, and drop any pending decision.
+   *
+   * Built for raids: the arriving crowd pastes one message in unison, which
+   * scores as a perfect reaction while no moment happened. Disarming matters
+   * as much as refusing new arms, because a raid can land while a real
+   * reaction is mid-settle, and committing at a peak the raid created would
+   * cut a clip of the raid. Extends, never shortens, an existing quiet period.
+   */
+  suppressUntil(t) {
+    this.quietUntil = Math.max(this.quietUntil, t);
+    this.state = 'idle';
+    this.best = null;
   }
 
   /**
@@ -164,6 +180,7 @@ export class OnlineDetector {
  * window neither fires nor disarms it.
  */
 export function advance(det, row, now = row?.t) {
+  if (now < det.quietUntil) return null;
   if (row === null) {
     if (now - det.lastTick >= det.tickMs) det.lastTick = now;
     // A chat that goes quiet while armed must still be able to commit.
@@ -195,6 +212,7 @@ function expireIfSettled(det, now) {
  * code path rather than a copy of it.
  */
 export function advanceScored(det, now, s) {
+  if (now < det.quietUntil) return null;
   if (now - det.lastTick < det.tickMs) return null;
   det.lastTick = now;
   if (det.auto) observe(det, now, s);

@@ -98,6 +98,7 @@ if (USE_MODEL && autoCalibrate) {
 
 /** The moment is in the past by the time chat finishes reacting; let the buffer catch up. */
 const SETTLE_MS = 15000;
+const RAID_QUIET_MS = 90_000;
 
 /**
  * Headlines in the shape that actually travels: a short statement of what
@@ -287,6 +288,14 @@ for (const ch of channels) {
      */
     let lastT = 0, lastSeenAt = 0;
     const twitchNow = () => (lastT ? lastT + (Date.now() - lastSeenAt) : Date.now());
+
+    // 90s: the raiders arrive over several seconds and keep pasting for a
+    // while after. Not measured against recorded raids yet -- no raid fixture
+    // exists -- so this is a deliberately generous guess, see BACKLOG.
+    chat.on('raid', (r) => {
+      det.suppressUntil(r.t + RAID_QUIET_MS);
+      console.log(`[${ch}] raid from ${r.login ?? '?'} (${r.viewers ?? '?'} viewers) - muting detection ${RAID_QUIET_MS / 1000}s`);
+    });
 
     chat.on('message', (m) => {
       det.ingest(m);

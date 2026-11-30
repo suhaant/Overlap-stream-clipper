@@ -17,7 +17,9 @@ Tick items off, and add new ones as they surface.
 - [ ] Dedupe is first-wins: if the second overlapping candidate scores higher, the better peak is lost. Hold the render for the settle window and keep the higher-scoring of an overlapping pair
 - [ ] Track precision over time: persist accepted/rejected decisions so threshold changes can be measured rather than guessed
 - [ ] Auto-calibrate `reactionLagMs` per channel by correlating chat spikes against audio-energy spikes in the buffer
-- [ ] Raid detection — a raid converges hard and is not a clippable moment
+- [x] Raid detection — a raid converges hard and is not a clippable moment (USERNOTICE `msg-id=raid` mutes the model detector 90s in watch.mjs; the heuristic `SpikeDetector` path is not wired yet)
+- [ ] Raid mute window (90s) is a guess: record a real raid, measure how long the unison paste lasts, and set it from data. Also wire `suppressUntil` into `SpikeDetector`
+- [ ] Raids are only seen on the live socket; recorded chat (`data/`) has no USERNOTICE lines, so raid windows in the training set are unlabelled. Have record.mjs log raid events
 - [ ] Giveaway/keyword-spam detection: "ps5", "XBOX", "Hi Lacy" convergence is entry spam, not reaction
 
 ## Output quality

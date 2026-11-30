@@ -178,3 +178,26 @@ test('the internal solver does not itself self-calibrate', () => {
   solveThreshold(history, { firesPerHour: 6, iterations: 22 });
   assert.ok(Date.now() - started < 5000, 'solveThreshold took too long: likely recursing');
 });
+
+test('a raid mutes the detector and drops a pending decision', () => {
+  const start = 1_700_000_000_000;
+  const d = det(0.5, { settleMs: 8000 });
+  // Armed on a genuine-looking crossing...
+  assert.equal(advanceScored(d, start, 0.9), null);
+  assert.equal(d.state, 'armed');
+  // ...then a raid lands. The pending peak must not be committed.
+  d.suppressUntil(start + 90_000);
+  assert.equal(d.state, 'idle');
+  const during = run(d, Array(60).fill(0.95), start + 1000);
+  assert.deepEqual(during, [], 'the raid crowd scores perfectly and must not fire');
+  // Afterwards it works again, so the mute is bounded rather than permanent.
+  const after = run(d, [0.1, 0.9, 0.95, 0.2], start + 91_000);
+  assert.equal(after.length, 1);
+});
+
+test('suppression only ever extends', () => {
+  const d = det();
+  d.suppressUntil(5000);
+  d.suppressUntil(2000);
+  assert.equal(d.quietUntil, 5000);
+});

@@ -148,6 +148,14 @@ Clip from the chat peak and you land on the laughter and miss the joke.
 
 ---
 
+**Raids are muted, not measured.** A raid sends hundreds of new viewers who paste
+one message in unison, which is perfect convergence with no moment behind it.
+The chat client now reads Twitch's raid notice and the live detector goes
+deaf for 90s. That window is a guess; no raid has been recorded yet, so the
+effect on precision is unmeasured.
+
+---
+
 ## Held-out live run
 
 80 minutes on a 49,000-viewer channel the model had never seen, both detectors
@@ -223,7 +231,7 @@ measured across all ticks it is ~4,500.
 ## Reproducing
 
 ```bash
-npm test                 # 127 tests
+npm test                 # 131 tests
 npm run build-dataset    # chat + labels -> feature rows
 npm run evaluate         # the table above
 npm run train            # fit and calibrate the live detector
