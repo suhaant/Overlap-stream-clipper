@@ -223,13 +223,21 @@ measured across all ticks it is ~4,500.
 ## Reproducing
 
 ```bash
-npm test                 # 77 tests
+npm test                 # 127 tests
 npm run build-dataset    # chat + labels -> feature rows
 npm run evaluate         # the table above
 npm run train            # fit and calibrate the live detector
 npm run measure-latency  # the timing numbers
 npm run ceiling          # fire budget against real moment supply
+npm run supply <chans>   # moments/hour each channel actually supplies
 ```
+
+The fire rate each channel is calibrated to is measured, not typed in. Over
+eight recent broadcasts hasanabi supplies 9.0 moments in a median active hour
+and ludwig 9.5, against the 6/hour both used to be given — so the old target
+capped recall near 0.63 on either channel before the model was consulted. See
+FINDINGS for why the denominator has to be active hours and what it says
+instead if you use raw VOD duration.
 
 `exports/benchmark-*.json` contains the held-out windows as timestamps,
 features and labels with **no chat text**, so the result can be checked

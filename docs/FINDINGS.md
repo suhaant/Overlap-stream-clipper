@@ -1283,17 +1283,17 @@ ludwig                17.32              6/hour
 
 **A 6.5x difference in how often a clippable moment actually happens, and both
 channels were calibrated to fire at the same rate.** On hasanabi that is firing
-six times an hour at a channel that produces under three — guaranteed false
-positives, and 0/8 is what it looks like. On ludwig it is firing six times
-against seventeen, which caps recall at 0.35 before the model is even
-consulted; it got 0.115.
+six times an hour at a channel that produced under three in that window; on
+ludwig it is firing six times against seventeen, which caps recall at 0.35
+before the model is consulted at all. It got 0.115.
 
 Self-calibration fixed the problem it was built for. Channels used to differ
 30.9x in fire rate and now differ 8.9x, and hasanabi came in at **6.00/hour
 after calibration engaged, exactly the target**. But it solves for a rate
-somebody typed, and that rate is right for neither of these channels. The
-honest target is the channel's own moment supply, which chat cannot observe —
-though the clip button can, historically, per channel, before onboarding.
+somebody typed.
+
+**Read on before using the 6.5x figure. The next section measures these two
+channels properly and it is not a channel difference at all.**
 
 ludwig came in at 4.28/hour against the same 6 target, and his chat averaged 59
 msg/min over the run. Below roughly 75/min `buildRow` has nothing to score, so
@@ -1353,3 +1353,102 @@ The clip is rejected in the queue with that reason rather than deleted.
 **Twice in one night, the same failure mode:** a component stopped working and
 reported nothing, because every signal was the absence of one. Worth assuming
 the remaining long-running pieces have it too.
+
+### The 6.5x gap between those channels was a 90-minute artifact
+
+Measured 2026-11-30, over each channel's eight most recent archive VODs, by
+asking the clip button directly (`npm run supply hasanabi,ludwig --hours`):
+
+```
+channel      active h   dead h   median active hour   mid half   busiest
+hasanabi           69        0          9.0             7-12        19
+ludwig            114       31          9.5             4-15        26
+```
+
+**9.0 against 9.5. A 1.1x difference.** The 6.5x figure from the live run does
+not survive a bigger denominator, and the direction of the live result is the
+opposite of what it implied: hasanabi is not a thin channel that was being
+over-fired. He produces about as many clippable moments per hour as ludwig
+does, and the 90-minute window the run happened to land in gave him 4 moments
+in 76 streamed minutes — 3.2/hour against his own typical 9.
+
+So the 0/8 was not a budget mismatch. It was a quiet stretch of a normally busy
+channel, and firing six times into it was firing roughly twice as often as the
+stretch deserved.
+
+**The real number this changes is the other direction.** Both channels supply
+about 9-10 moments in an ordinary hour and the detector was given 6. That caps
+recall at roughly 0.63 on either channel before anything about the model
+matters. The fixed target was not too generous for a thin channel; it was too
+mean for both.
+
+#### How stable is the estimate
+
+Resampled at four sample sizes:
+
+```
+            3 VODs   5 VODs   8 VODs   12 VODs
+hasanabi       9       10        9        10
+ludwig        12       10       10         9
+```
+
+hasanabi is flat at 9-10 from 25 to 109 measured hours, so for a channel that
+streams a session and ends it, one scalar is a fair description and 8 VODs is
+plenty of sample.
+
+ludwig is not. An earlier pass over the same channel returned 15.5, 8, 11 and 9
+at those same sample sizes, and the reason is in his hourly counts: short
+streams run 15-21 moments an hour, the middle hours of a multi-day marathon run
+0-4, and the median moves with how many marathon hours the sample caught. That
+is not estimator noise, it is a channel with two modes.
+
+`targetFor` therefore reports `bimodal` when the middle half of a channel's
+hours spans more than 3x, and the run says so at startup rather than printing a
+confident number. Which mode tonight is depends on the broadcast — something
+chat volume can see live and a historical average cannot.
+
+#### Getting the denominator wrong says the opposite thing
+
+The first version of this measurement divided total moments by total VOD
+duration. It said hasanabi supplies 10.04/hour and ludwig 8.07 — near parity,
+with ludwig the quieter of the two, which is backwards.
+
+The cause is in the hourly counts. Three of ludwig's recent VODs are 30 to 47
+hours long, and his 30-hour one goes:
+
+```
+18 20 22 ... 0 0 0 0 0 0 ... 19 21 17
+```
+
+Those zeros are hours the stream was up and the streamer was not. An hour in
+which no moment could have occurred is an hour that does not belong in the
+denominator of a rate of moments, and six of them are enough to turn 19/hour
+into 9.75/hour. hasanabi, who streams eight-hour sessions and ends them, has no
+dead hours at all, so the same error costs him nothing and the comparison
+inverts.
+
+`src/supply.mjs` therefore takes the **median of per-hour counts over hours that
+contained at least one moment**, with the trailing part hour dropped rather
+than scaled up. The median rather than the mean because one extraordinary hour
+otherwise sets the budget for every ordinary one — hasanabi's busiest hour is
+18 against a median of 9.
+
+#### Within a broadcast, supply moves more than it does between channels
+
+Which is the finding that outlasts this one. hasanabi's own hourly counts, over
+41 hours:
+
+```
+9 9 8 8 5 11 5 11 1 3 | 16 7 15 16 18 4 4 12 8 | 17 9 2 13 9 4 9 | ...
+```
+
+**2 to 18 inside one channel, against 1.1x between the two channels.** A
+per-channel constant is the smaller half of the problem by a wide margin.
+
+And the self-calibrator currently works against the larger half: it holds the
+fire rate steady over a rolling hour, which by construction spends the same
+budget in a dead hour as in a busy one. That is precisely the hasanabi failure
+— a quiet stretch got the budget of a busy one and every fire in it was a
+false positive. Holding the rate constant per channel was the right fix for a
+threshold that was not comparable across channels, and it is the wrong
+behaviour across hours within one. Not fixed here; the next thing to measure.

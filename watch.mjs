@@ -1,3 +1,5 @@
+import { loadEnv } from './src/env.mjs';
+loadEnv();
 import { mkdirSync } from 'node:fs';
 import { TwitchChat } from './src/chat.mjs';
 import { SpikeDetector } from './src/detector.mjs';
@@ -10,6 +12,8 @@ import { loadModel, scorerFor } from './src/score.mjs';
 import { ClipDeduper } from './src/dedupe.mjs';
 import { enqueue } from './src/queue.mjs';
 import { buildRow } from './src/windowrow.mjs';
+import { measureSupply, targetFor } from './src/supply.mjs';
+import { resolveChannels, getClips, getVideos } from './src/twitch-endpoints.mjs';
 import { writeFileSync } from 'node:fs';
 
 /**
@@ -51,10 +55,45 @@ if (USE_MODEL) {
   }
   console.log(`using the trained model: ${model.featureSet}, ${model.keys.length} features, ` +
     `fire above ${fireThreshold.toFixed(4)} (${model.online.measuredFiresPerHour}/hour when measured)`);
-  if (autoCalibrate) {
-    console.log(`self-calibrating to ${autoCalibrate.firesPerHour}/hour per channel after ` +
-      `${autoCalibrate.minSpanMs / 60_000} minutes; that threshold is the cold-start fallback`);
+}
+
+/**
+ * The rate each channel is calibrated to, measured rather than typed in.
+ *
+ * The self-calibrator holds a fire rate steady; until now that rate was 6/hour
+ * for every channel, which is the offline benchmark's budget and not a property
+ * of any channel. src/supply.mjs reads it off the clip button over the
+ * channel's recent broadcasts instead.
+ *
+ * Measured before the run, not during it, and only ever as one scalar, so
+ * nothing about tonight's moments reaches the detector -- see src/supply.mjs
+ * on what this does and does not leak.
+ *
+ * A failure here is not fatal. The API can be down, the VODs can have expired,
+ * the channel can be new; the run still happens at the typed-in fallback, and
+ * says so, because a run that does not start measures nothing.
+ */
+const targets = new Map();
+if (USE_MODEL && autoCalibrate) {
+  console.log('');
+  for (const ch of channels) {
+    let t;
+    try {
+      const r = await measureSupply(ch, { resolveChannels, getClips, getVideos });
+      // The model's own typed-in rate is the fallback, not src/supply.mjs's,
+      // so a measurement failure reproduces exactly the old behaviour.
+      t = targetFor(r.supply, { fallbackPerHour: autoCalibrate.firesPerHour });
+      if (r.error) t = { ...t, reason: r.error };
+    } catch (e) {
+      t = { firesPerHour: autoCalibrate.firesPerHour, measured: null,
+            reason: `could not measure (${e.message.slice(0, 60)})` };
+    }
+    targets.set(ch, t);
+    console.log(`[${ch}] calibrating to ${t.firesPerHour}/hour — ${t.reason}` +
+      (t.measured === null ? ' (fallback)' : ''));
   }
+  console.log(`\nthat takes ${autoCalibrate.minSpanMs / 60_000} minutes of this channel's own ` +
+    `scores to engage; until then the threshold above is the cold start\n`);
 }
 
 /** The moment is in the past by the time chat finishes reacting; let the buffer catch up. */
@@ -225,7 +264,12 @@ for (const ch of channels) {
   };
 
   if (USE_MODEL) {
-    const det = new OnlineDetector(scoreRow, fireThreshold, autoCalibrate ? { autoCalibrate } : {});
+    const target = targets.get(ch);
+    const auto = autoCalibrate
+      ? { ...autoCalibrate, firesPerHour: target?.firesPerHour ?? autoCalibrate.firesPerHour }
+      : null;
+    run.target = target ?? null;
+    const det = new OnlineDetector(scoreRow, fireThreshold, auto ? { autoCalibrate: auto } : {});
     const recent = [];
     let announced = 0;
 
@@ -298,6 +342,10 @@ setTimeout(() => {
     writeFileSync(out, JSON.stringify({
       channel: r.channel, startedAt, endedAt, hours: Number(hours.toFixed(3)),
       messages: r.messages, source: USE_MODEL ? 'model' : 'heuristic',
+      // What rate this channel was calibrated to, and where that came from.
+      // A run scored without it cannot say whether a low recall was the model
+      // missing moments or the budget never having room for them.
+      target: r.target ?? null,
       fires: r.fires,
     }, null, 2) + '\n');
     console.log(`\nscore it against the clip button with: npm run check-fires ${out}`);

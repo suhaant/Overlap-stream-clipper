@@ -62,7 +62,24 @@ const rel = (t) => {
 console.log(`${run.channel}, ${(run.hours * 60).toFixed(0)} minutes, ${run.messages} messages`);
 console.log(`${clips.length} clips in the padded window, ${unplaced} not placeable on a VOD yet`);
 console.log(`${events.length} press events inside the run itself` +
-  (events.length ? ` (${(events.length / run.hours).toFixed(2)}/hour)` : '') + '\n');
+  (events.length ? ` (${(events.length / run.hours).toFixed(2)}/hour)` : ''));
+
+/**
+ * Say what the detector was allowed to fire, next to what was there to catch.
+ *
+ * Recall without this is unreadable. A run that caught 3 of 26 moments with a
+ * budget of 6 fires was never going to beat 0.23 however good the model is, and
+ * a reader who cannot see the budget will blame the model.
+ */
+if (run.target) {
+  const supply = events.length / run.hours;
+  console.log(`calibrated to ${run.target.firesPerHour}/hour (${run.target.reason})`);
+  if (events.length) {
+    console.log(`ceiling on recall from the budget alone: ` +
+      `${Math.min(1, run.target.firesPerHour / supply).toFixed(2)}`);
+  }
+}
+console.log('');
 
 if (unplaced) {
   console.log(`!! ${unplaced} clips have no vod_offset yet. Re-run tomorrow before`);
