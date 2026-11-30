@@ -164,3 +164,26 @@ export class TwitchChat extends EventEmitter {
     this.ws?.close();
   }
 }
+
+/**
+ * Messages per minute, measured on Twitch's clock.
+ *
+ * Pure and kept here rather than in the probe that uses it: the one rule it
+ * has to obey is that the rate comes from `tmi-sent-ts` and never from our
+ * clock. Mixing the two has produced a wrong number twice in this project --
+ * feature windows drifting in watch.mjs, and a 25-second probe that fired at
+ * 87 seconds and reported a channel at a fifth of its real rate.
+ *
+ * Returns null rather than a guess when the sample is too thin to divide by: a
+ * span under two seconds makes the denominator noise.
+ */
+export function rateOf(messages) {
+  const ts = messages.map(m => m.t).sort((a, b) => a - b);
+  const spanMs = ts.length >= 2 ? ts[ts.length - 1] - ts[0] : 0;
+  return {
+    perMin: spanMs > 2000 ? messages.length / (spanMs / 60_000) : null,
+    messages: messages.length,
+    chatters: new Set(messages.map(m => m.user)).size,
+    spanMs,
+  };
+}

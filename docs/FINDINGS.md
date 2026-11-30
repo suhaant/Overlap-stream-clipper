@@ -1201,3 +1201,50 @@ button for.
 `check-fires` already reads, including the full feature row at each peak, and
 prints the command to score it along with the warning that labels lag. The
 honest check is a command now rather than a habit.
+
+## A 25-second chat sample reads a third of the real rate
+
+Picking a channel for the 90-minute run, the probe said nothing was usable —
+hasanabi at 70 msg/min, under the ~75/min floor where `buildRow` has anything
+to score. Twenty minutes earlier a watch run on that same channel had counted
+586 real messages in 76 seconds, which is 459/min.
+
+Listening to four channels for 90 seconds instead of 25:
+
+```
+channel          25s probe   90s measured
+hasanabi               70         206
+ludwig                 48          92
+moistcr1tikal          34          47
+penta                  40          66
+```
+
+Low every time, by between 1.4x and 3x. Not noise — a bias with a direction.
+
+**Why.** Chat is bursty: a few tall spikes with lulls between them. The
+estimator is unbiased, but the *distribution* of short-window samples is
+skewed, because most 25-second windows contain no spike and the few that do
+are rare. So the typical short sample sits well under the mean. Averaging more
+short windows would not fix it; the window itself has to be long enough to
+contain the bursts that make up the rate.
+
+**Fix: 90 seconds, and probe every channel at once.** The old probe ran
+channels one after another specifically to avoid the stall that had corrupted
+its wall-clock timing, and eight channels at 90 seconds each would have been
+twelve minutes of waiting. But rates have come from `tmi-sent-ts` since that
+bug was fixed, and nothing this process does can move Twitch's clock — so the
+probes can run concurrently. Eight channels now cost 90 seconds in total: a
+longer window *and* a shorter wait. The clock fix is what paid for the better
+sample.
+
+Re-probed after the change: hasanabi 193 msg/min, ludwig 88, both correctly
+marked usable. Before it, both read as too quiet to bother with.
+
+**This mattered immediately.** The channel-restriction finding above was drawn
+from the same 25-second probe, so some of those channels were called quieter
+than they are. The restriction flags come from ROOMSTATE and stand as
+recorded; the *rates* in that table are low by an unknown factor and the
+sampled set should be re-probed before being quoted.
+
+`rateOf` now lives in `src/chat.mjs` with a test, because the rule it has to
+obey — measure on Twitch's clock, never ours — has now been broken twice.

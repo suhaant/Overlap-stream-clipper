@@ -13,7 +13,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { loadEnv } from '../src/env.mjs';
 loadEnv();
 import { helix } from '../src/twitch-api.mjs';
-import { TwitchChat } from '../src/chat.mjs';
+import { TwitchChat, rateOf } from '../src/chat.mjs';
 import { MIN_MESSAGES } from '../src/windowrow.mjs';
 
 /**
@@ -45,7 +45,30 @@ function roomFlags(line) {
   return on;
 }
 
-async function chatRate(login, ms = 25_000) {
+/**
+ * How long to listen before calling a rate a rate.
+ *
+ * 25 seconds was the first answer and it was wrong in one direction every
+ * time. Measured against the same channels right after, a 25-second probe read
+ * hasanabi at 70 msg/min while 90 concurrent seconds read 206, and a watch run
+ * on it counted 586 real messages in 76 seconds -- 459/min. Same bias on all
+ * four channels sampled, between 1.4x and 3x low.
+ *
+ * Chat is bursty: a few tall spikes separated by lulls. A short window
+ * therefore lands in a lull most of the time, so the *typical* short sample
+ * sits well under the mean even though the estimator itself is unbiased. The
+ * cure is a longer window, not a cleverer one.
+ *
+ * Which was affordable only after the clock fix below. The old probe ran
+ * channels one after another to avoid the stall that corrupted wall-clock
+ * timing, and eight channels at 90 seconds each would have been twelve
+ * minutes. Rates now come from `tmi-sent-ts`, which no amount of stalling can
+ * move, so the probes run concurrently and eight channels cost 90 seconds in
+ * total -- longer window, shorter wait.
+ */
+const PROBE_MS = 90_000;
+
+async function chatRate(login, ms = PROBE_MS) {
   return new Promise((resolve) => {
     const seen = [];
     let flags = null, chat;
@@ -58,19 +81,13 @@ async function chatRate(login, ms = 25_000) {
       /**
        * Rate from Twitch's own timestamps, never from our clock.
        *
-       * Probing several channels in a row stalls this process badly enough
-       * that a 25s timer fired at 87s, which made the same channel read 350
-       * msg/min standalone and 8 inside the loop. `tmi-sent-ts` is stamped at
-       * Twitch and is immune to whatever this process is doing.
+       * Probing several channels stalls this process badly enough that a 25s
+       * timer fired at 87s, which made the same channel read 350 msg/min
+       * standalone and 8 inside the loop. `tmi-sent-ts` is stamped at Twitch
+       * and is immune to whatever this process is doing -- which is also what
+       * makes it safe to probe every channel at once now.
        */
-      const ts = seen.map(m => m.t).sort((a, b) => a - b);
-      const spanMs = ts.length >= 2 ? ts[ts.length - 1] - ts[0] : 0;
-      resolve({
-        perMin: spanMs > 2000 ? seen.length / (spanMs / 60_000) : null,
-        messages: seen.length,
-        chatters: new Set(seen.map(m => m.user)).size,
-        flags: flags ?? [],
-      });
+      resolve({ ...rateOf(seen), flags: flags ?? [] });
     }, ms);
   });
 }
@@ -85,11 +102,18 @@ const trained = new Set(existsSync('data/model.json')
 const mins = (s) => Math.round((Date.now() - new Date(s).getTime()) / 60000);
 const PROBE = args.includes('--probe');
 const show = async (rows) => {
+  // All at once. Sequential probing is what kept the window too short to be
+  // honest; see PROBE_MS.
+  if (PROBE) console.log(`listening to ${rows.length} channels for ${PROBE_MS / 1000}s...\n`);
+  const probes = PROBE
+    ? new Map(await Promise.all(rows.map(async (s) => [s.user_login, await chatRate(s.user_login)])))
+    : new Map();
+
   for (const s of rows) {
     const mark = trained.has(s.user_login) ? 'IN TRAINING SET' : 'held out';
     let chat = '';
     if (PROBE) {
-      const r = await chatRate(s.user_login);
+      const r = probes.get(s.user_login);
       // Below the gate there is nothing to score: buildRow needs MIN_MESSAGES
       // in its shortest window, so a channel under ~75/min cannot sustain one.
       // buildRow needs MIN_MESSAGES inside its shortest (4s) window, so a
