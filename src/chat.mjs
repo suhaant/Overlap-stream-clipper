@@ -10,47 +10,120 @@ import { EventEmitter } from 'node:events';
  * needs a user token + `user:read:chat`. For a pitch demo, justinfan is the right
  * call: no OAuth dance, nothing to leak. Production would use EventSub.
  */
+/**
+ * How long a connection may go completely silent before we stop believing in it.
+ *
+ * Twitch sends an IRC PING every five minutes or so, and a socket that is
+ * really up therefore delivers *something* on that cadence even in a dead
+ * channel. Ten minutes is two missed pings: long enough never to fire on a
+ * healthy connection, short enough that a lost hour stays a lost ten minutes.
+ */
+export const STALE_MS = 10 * 60_000;
+
 export class TwitchChat extends EventEmitter {
-  constructor(channel) {
+  constructor(channel, { staleMs = STALE_MS, backoffBaseMs = 1000 } = {}) {
     super();
     this.channel = channel.toLowerCase().replace(/^#/, '');
     this.ws = null;
     this.closed = false;
     this.reconnects = 0;
+    this.staleMs = staleMs;
+    this.backoffBaseMs = backoffBaseMs;
+    this.lastInboundAt = null;
+    // Bumped on every (re)connect. Listeners captured on an old socket check
+    // it and go quiet, so a `close` arriving after the watchdog already gave
+    // up on that socket cannot schedule a second reconnect.
+    this.generation = 0;
+    this.watchdog = null;
   }
 
   connect() {
+    const gen = ++this.generation;
+    const mine = () => !this.closed && this.generation === gen;
+
     const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
     this.ws = ws;
+    this.lastInboundAt = Date.now();
 
     ws.addEventListener('open', () => {
+      if (!mine()) return;
       ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
       ws.send(`NICK justinfan${Math.floor(Math.random() * 999999)}`);
       ws.send(`JOIN #${this.channel}`);
       this.reconnects = 0;
+      this.lastInboundAt = Date.now();
       this.emit('open');
     });
 
     ws.addEventListener('message', (ev) => {
+      if (!mine()) return;
+      // Any inbound byte counts, PING included -- this is a liveness clock,
+      // not a chat-activity clock. A quiet channel on a healthy socket must
+      // not look the same as a socket that is gone.
+      this.lastInboundAt = Date.now();
       for (const line of String(ev.data).split('\r\n')) {
-        if (line) this.#line(line);
+        if (line) this.#line(line, ws);
       }
     });
 
     ws.addEventListener('close', () => {
-      if (this.closed) return;
+      if (!mine()) return;
       // Twitch drops idle/greedy connections. Back off and rejoin.
-      const delay = Math.min(30000, 1000 * 2 ** this.reconnects++);
-      this.emit('reconnecting', delay);
-      setTimeout(() => this.connect(), delay);
+      this.#reconnect();
     });
 
-    ws.addEventListener('error', (e) => this.emit('error', e));
+    ws.addEventListener('error', (e) => { if (mine()) this.emit('error', e); });
+
+    /**
+     * Watch for a socket that is open as far as we are concerned and dead as
+     * far as the network is concerned.
+     *
+     * This is the failure that cost 7 hours of unrecoverable chat on
+     * 2026-11-29. The machine slept; every connection died without a FIN, so
+     * no `close` event ever fired, so the reconnect above never ran. The
+     * recorder went on reporting itself up, writing hourly files that stayed
+     * empty, and the supervisor saw a healthy process because the process was
+     * healthy -- it was the sockets that were gone. Nothing short of a
+     * positive liveness check catches that, because every signal we had was
+     * the absence of one.
+     */
+    clearInterval(this.watchdog);
+    this.watchdog = setInterval(() => {
+      if (!mine()) return;
+      const silent = Date.now() - this.lastInboundAt;
+      if (silent < this.staleMs) return;
+      this.emit('stale', silent);
+      this.#reconnect();
+    }, Math.min(60_000, Math.max(20, Math.floor(this.staleMs / 2))));
+    // The watchdog must never be the reason the process stays alive: while
+    // connected the socket holds the loop open, and during backoff the
+    // reconnect timer does.
+    this.watchdog.unref?.();
+
     return this;
   }
 
-  #line(line) {
-    if (line.startsWith('PING')) { this.ws.send('PONG :tmi.twitch.tv'); return; }
+  /**
+   * Drop the current socket and rejoin after a backoff.
+   *
+   * Bumping the generation first is what makes this safe to call from two
+   * places at once: the loser's listeners are already inert by the time it
+   * gets here.
+   */
+  #reconnect() {
+    this.generation++;
+    clearInterval(this.watchdog);
+    this.watchdog = null;
+    const dead = this.ws;
+    this.ws = null;
+    try { dead?.close(); } catch {}
+    const delay = Math.min(30000, this.backoffBaseMs * 2 ** this.reconnects++);
+    this.emit('reconnecting', delay);
+    this.reconnectTimer = setTimeout(() => { if (!this.closed) this.connect(); }, delay);
+  }
+
+  #line(line, ws = this.ws) {
+    if (line.startsWith('PING')) { ws?.send('PONG :tmi.twitch.tv'); return; }
 
     const m = line.match(/^@(\S*) :(\w+)!\S+ PRIVMSG #\S+ :(.*)$/);
     if (!m) {
@@ -83,5 +156,11 @@ export class TwitchChat extends EventEmitter {
     });
   }
 
-  close() { this.closed = true; this.ws?.close(); }
+  close() {
+    this.closed = true;
+    clearInterval(this.watchdog);
+    clearTimeout(this.reconnectTimer);
+    this.watchdog = null;
+    this.ws?.close();
+  }
 }

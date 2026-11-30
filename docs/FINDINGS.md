@@ -1070,3 +1070,72 @@ stamped at Twitch, and the rate is now the message count over the span those
 timestamps cover. This is the second time in this project that a number was
 wrong because two clocks were mixed; the first was feature windows drifting
 against `tmi-sent-ts` in `watch.mjs`.
+
+## The recorder reported itself healthy for seven hours while recording nothing
+
+Found 2026-11-29 while checking the recorder before a live run. The process
+had been up for thirteen hours and had written no chat since 15:16 EST — seven
+hours gone, and chat for an aired stream cannot be fetched afterwards, so
+those seven hours are gone permanently.
+
+Nothing had crashed. `ps` showed the recorder and its supervisor both running.
+The heartbeat was printing on time. Hourly files had been opened for all 25
+channels at the rollover, as designed. Every file was 83 bytes: a header and
+no messages.
+
+The log said the same thing 420 times:
+
+```
+[2026-11-29T20:12:14Z] 0/25 active, 243,512 msgs, 19.9 MB, 0.00 MB per channel-hour
+... 419 more identical lines ...
+[2026-11-30T03:31:44Z] 0/25 active, 243,512 msgs, 19.9 MB, 0.00 MB per channel-hour
+```
+
+The message total never moved. Two channels were live on Twitch the whole
+time.
+
+**Cause.** The machine slept. Every WebSocket died with it, and a socket that
+dies that way never delivers a FIN, so no `close` event ever fired. The chat
+client reconnected on `close` and only on `close`:
+
+```js
+ws.addEventListener('close', () => { ... setTimeout(() => this.connect(), delay); });
+```
+
+So it held 25 dead sockets and believed it was connected to 25 channels. The
+heartbeat gaps are the sleep itself — 48 minutes between two one-minute beats,
+then 33, then 18 — after which timers resumed normally on a process whose
+every connection was gone.
+
+**Why nothing caught it.** The supervisor restarts the recorder when it exits;
+the recorder never exited. Every signal available was the *absence* of one: no
+error, no close, no exception, no exit. Absence is not observable by waiting
+for it, which is why the only fix is a positive liveness check.
+
+**Fix.** `TwitchChat` now keeps `lastInboundAt` and runs a watchdog that forces
+a reconnect after `STALE_MS` of total silence. Three details matter:
+
+- **Any inbound byte counts, PING included.** Twitch sends an IRC PING about
+  every five minutes, so a healthy socket is never silent even in a dead
+  channel. A watchdog keyed on chat messages instead of on bytes would
+  reconnect every quiet channel on a perfectly good connection.
+- **Ten minutes, i.e. two missed pings.** Long enough never to fire on a
+  healthy socket, short enough that this failure costs ten minutes instead of
+  seven hours.
+- **A generation counter.** The watchdog and the `close` handler both want to
+  reconnect, and on wake both can fire for the same socket. Bumping a
+  generation on each reconnect makes the loser's listeners inert, so a late
+  `close` cannot open a second connection to a channel already being recorded
+  — which would have duplicated that channel's chat in the dataset.
+
+The heartbeat now also appends how long it has been since *any* channel
+produced a message when the active count is zero. `0/25 active` is a normal
+line at 4am and was also this outage's only symptom; the two are
+indistinguishable until the number is attached.
+
+**What this says about the plan.** The chat archive is the one asset here that
+cannot be rebuilt — the model, the labels and every result come out of it, and
+a gap in it is permanent. It has now failed four times: three process deaths
+and this, which was worse because it was invisible. The supervisor covers
+death. The watchdog covers death that doesn't report itself. Neither covers a
+reboot, so a launchd agent is still the right answer and is still not done.

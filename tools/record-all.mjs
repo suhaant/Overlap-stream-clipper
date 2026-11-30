@@ -49,6 +49,10 @@ const recorders = logins.map((login) => {
   // channel going bad is a gap in one channel, not the end of the run.
   r.on('error', (e) => console.error(`[${login}] ${e.message ?? e}`));
   r.on('rotate', ({ hour }) => console.log(`[${login}] -> ${hour}.jsonl`));
+  // Worth a line of its own: this is the recorder noticing it had stopped
+  // recording, which is the only warning the 2026-11-29 outage would have given.
+  r.on('stale', (ms) => console.log(
+    `[${login}] socket silent ${Math.round(ms / 1000)}s, forcing a reconnect`));
   return r.start();
 });
 
@@ -75,11 +79,25 @@ function heartbeat() {
   const mb = bytes / 1e6;
   const perChannelHourMb = live.length ? mb / hours / live.length : 0;
 
+  /**
+   * When nothing is active, say for how long.
+   *
+   * "0/25 active" is a perfectly normal line at 4am and was also the line
+   * this printed once a minute for seven hours while every socket was dead.
+   * The two cases are indistinguishable until the number is attached, and an
+   * alarm nobody can read is not an alarm.
+   */
+  const newest = recorders.reduce((max, r) => Math.max(max, r.stats.lastMessageAt ?? 0), 0);
+  const silence = live.length || !newest
+    ? ''
+    : `, nothing for ${Math.round((Date.now() - newest) / 60_000)}m`;
+
   console.log(
     `[${new Date().toISOString()}] ${live.length}/${recorders.length} active, ` +
     `${messages.toLocaleString()} msgs, ${mb.toFixed(1)} MB, ` +
     `${perChannelHourMb.toFixed(2)} MB per channel-hour, ` +
-    `projected ${(perChannelHourMb * 24 * 30 * recorders.length / 1000).toFixed(1)} GB/month`,
+    `projected ${(perChannelHourMb * 24 * 30 * recorders.length / 1000).toFixed(1)} GB/month` +
+    silence,
   );
 }
 

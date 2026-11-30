@@ -65,7 +65,7 @@ export class ChatRecorder extends EventEmitter {
     this.buffer = [];
     this.stream = null;
     this.currentHour = null;
-    this.stats = { messages: 0, bytes: 0, flushes: 0, reconnects: 0, startedAt: null, lastMessageAt: null };
+    this.stats = { messages: 0, bytes: 0, flushes: 0, reconnects: 0, stales: 0, startedAt: null, lastMessageAt: null };
   }
 
   start() {
@@ -84,6 +84,14 @@ export class ChatRecorder extends EventEmitter {
       this.#audit('reconnecting', { delay });
     });
     this.chat.on('error', () => this.#audit('error'));
+
+    // A stale socket is a gap we would otherwise never have known about, so it
+    // goes in the data next to the messages, not only in the log.
+    this.chat.on('stale', (silentMs) => {
+      this.stats.stales++;
+      this.#audit('stale', { silentMs });
+      this.emit('stale', silentMs);
+    });
 
     this.chat.on('message', (m) => {
       this.stats.messages++;
