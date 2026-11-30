@@ -1139,3 +1139,65 @@ a gap in it is permanent. It has now failed four times: three process deaths
 and this, which was worse because it was invisible. The supervisor covers
 death. The watchdog covers death that doesn't report itself. Neither covers a
 reboot, so a launchd agent is still the right answer and is still not done.
+
+## The event-loop fix holds under load
+
+The run that exposed it reported a 29.8-second decision latency against a
+documented 8-second settle bound, and cut two of three clips from a single
+4-second segment. Both came from `execFileSync` in `buffer.extract` freezing
+the whole Node event loop while ffmpeg worked.
+
+Re-run on hasanabi, 30 minutes, held out of training, chat at roughly 150–470
+msg/min:
+
+```
+[hasanabi] ● MOMENT shock 64/100 · model 0.6443 · decided 2.0s after the peak
+[hasanabi]   -> clips/hasanabi-mdl_1796010752182-shock.mp4 (8 segments, captioned=true)
+```
+
+**2.0s, and 8 segments.** Both numbers the bug corrupted are back where the
+design says they should be. The bound is now measured on a running system that
+actually cut a clip, not in replay where none is ever cut.
+
+### One fire in thirty minutes is the calibrator working, not under-firing
+
+2.00 fires/hour against a 6/hour target looks like a miss until the clock is
+read properly. Self-calibration needs `minSpanMs` — twenty minutes — of the
+channel's own scores before it will solve for a threshold, so the first twenty
+minutes of any run execute on the cold-start 0.7185 from training. The log
+shows the first solve landing at 763 scored ticks and dropping the threshold to
+0.6399, and the single fire arrives after it. One fire in ten calibrated
+minutes is 6/hour, exactly the target.
+
+So a run shorter than about forty minutes cannot measure the fire rate of the
+thing that actually ships: most of it is a different detector. Worth
+remembering before reading anything off a short run.
+
+### Ground truth did not exist yet, so nothing was proven about the clip
+
+`check-fires` on the run:
+
+```
+2 clips in the padded window, 2 not placeable on a VOD yet
+0 press events inside the run itself
+model: 0/1 hit, precision 0.000
+```
+
+That 0.000 is not a measurement. The newest clip Twitch would admit to was
+timestamped twenty-one minutes *before* the run window opened, and both clips
+inside the window still have a null `vod_offset`. Whether this fire was real
+is unknown and will be checkable tomorrow. With n=1 it would not be a
+precision measurement even then.
+
+### A watch run now leaves something scorable behind
+
+`check-fires` only read `compare-live` exports, so a `watch.mjs` run — the
+actual pipeline — left nothing to score and the only way to check a live fire
+was to remember to ask Twitch by hand. That step is exactly the one that gets
+skipped, and skipping it once meant showing off a clip nobody had pressed the
+button for.
+
+`watch.mjs` now writes `exports/live-watch-<channel>-<stamp>.json` in the shape
+`check-fires` already reads, including the full feature row at each peak, and
+prints the command to score it along with the warning that labels lag. The
+honest check is a command now rather than a habit.

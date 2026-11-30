@@ -9,6 +9,8 @@ import { OnlineDetector, toCandidate } from './src/online.mjs';
 import { loadModel, scorerFor } from './src/score.mjs';
 import { ClipDeduper } from './src/dedupe.mjs';
 import { enqueue } from './src/queue.mjs';
+import { buildRow } from './src/windowrow.mjs';
+import { writeFileSync } from 'node:fs';
 
 /**
  * End to end: watch live chat, detect the moment, cut it out of the rolling
@@ -86,6 +88,19 @@ const CHANNEL_LAYOUT = {
 mkdirSync('clips', { recursive: true });
 const made = [];
 
+/**
+ * Everything each channel's run needs to be scored against the clip button
+ * afterwards.
+ *
+ * A watch run used to leave nothing `check-fires` could read, so the only way
+ * to find out whether a live fire was real was to remember to go and ask
+ * Twitch by hand. That is exactly the step that gets skipped, and skipping it
+ * once already meant showing off a clip that nobody had pressed the button
+ * for. The honest check has to be a command, not a habit.
+ */
+const startedAt = Date.now();
+const runs = [];
+
 for (const ch of channels) {
   let buffer;
   try {
@@ -99,11 +114,19 @@ for (const ch of channels) {
   const chat = new TwitchChat(ch).connect();
   chat.on('error', () => {});
 
+  const run = { channel: ch, fires: [], messages: 0 };
+  runs.push(run);
+  chat.on('message', () => { run.messages++; });
+  const rel = (t) => {
+    const sec = Math.max(0, Math.round((t - startedAt) / 1000));
+    return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+  };
+
   /** Shared tail: both detectors hand a candidate plus its chat window here. */
   // One per channel: windows only collide within a single stream's footage.
   const dedupe = new ClipDeduper();
 
-  const onMoment = (spike, window, headline) => {
+  const onMoment = (spike, window, headline, source) => {
     const dup = dedupe.offer(spike);
     if (!dup.keep) {
       console.log(`\n[${ch}] – duplicate of ${dup.duplicateOf.id} ` +
@@ -113,6 +136,15 @@ for (const ch of channels) {
     const cls = classify(window);
     const sc = USE_MODEL ? Math.round(spike.modelScore * 100) : score(spike, cls);
     const lines = chatHighlights(window);
+    run.fires.push({
+      source, peakAt: spike.peakAt, rel: rel(spike.peakAt), kind: cls.kind,
+      chatters: new Set(window.map(m => m.user)).size,
+      detail: headline, lines,
+      // The whole feature row, not only the features the model reads: a fire
+      // labelled good or bad later is worth nothing without it.
+      row: window.length ? buildRow(window, spike.peakAt) : null,
+      decisionLagMs: spike.decisionLagMs ?? null,
+    });
     console.log(`\n[${ch}] ● MOMENT ${cls.kind} ${sc}/100 · ${headline}`);
     console.log(`[${ch}]   chat: ${lines.join(' | ')}`);
 
@@ -216,7 +248,8 @@ for (const ch of channels) {
       const cand = toCandidate(fired);
       const window = recent.filter(x => x.t >= cand.onsetAt - 2000 && x.t <= cand.peakAt + 5000);
       onMoment(cand, window,
-        `model ${cand.modelScore} · decided ${(cand.decisionLagMs / 1000).toFixed(1)}s after the peak`);
+        `model ${cand.modelScore} · decided ${(cand.decisionLagMs / 1000).toFixed(1)}s after the peak`,
+        'model');
     }, 1000);
     process.on('exit', () => clearInterval(ticker));
   } else {
@@ -225,7 +258,8 @@ for (const ch of channels) {
     det.on('spike:rejected', (s) =>
       console.log(`[${ch}] – rejected (shape ${s.shape.shape}, conversation not reaction)`));
     det.on('spike', (spike) => onMoment(spike, spike.window,
-      `z=${spike.peakZ} · ${spike.peakUniqueChatters} chatters · shape ${spike.shape.shape}`));
+      `z=${spike.peakZ} · ${spike.peakUniqueChatters} chatters · shape ${spike.shape.shape}`,
+      'heuristic'));
   }
 
   process.on('exit', () => buffer.stop());
@@ -236,6 +270,21 @@ setTimeout(() => {
   if (made.length) console.log('review them with: npm run queue');
   for (const m of made.sort((a, b) => b.score - a.score)) {
     console.log(`  ${String(m.score).padStart(3)}/100  ${m.kind.padEnd(9)} ${m.why.padEnd(10)} ${m.out}`);
+  }
+
+  const endedAt = Date.now();
+  const hours = (endedAt - startedAt) / 3_600_000;
+  mkdirSync('exports', { recursive: true });
+  const stamp = new Date(startedAt).toISOString().slice(0, 16).replace(/[:T]/g, '');
+  for (const r of runs) {
+    const out = `exports/live-watch-${r.channel}-${stamp}.json`;
+    writeFileSync(out, JSON.stringify({
+      channel: r.channel, startedAt, endedAt, hours: Number(hours.toFixed(3)),
+      messages: r.messages, source: USE_MODEL ? 'model' : 'heuristic',
+      fires: r.fires,
+    }, null, 2) + '\n');
+    console.log(`\nscore it against the clip button with: npm run check-fires ${out}`);
+    console.log('(clip labels lag by an hour or more -- a check run now will undercount)');
   }
   process.exit(0);
 }, runFor * 1000);
