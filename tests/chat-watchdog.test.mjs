@@ -116,3 +116,23 @@ test('close stops the watchdog, so the process can exit', () => withFakeSockets(
 test('the default stale window is two of Twitch\'s five-minute pings', () => {
   assert.equal(STALE_MS, 600_000);
 });
+
+test('a USERNOTICE raid is parsed; other notices and chat are not raids', async () => {
+  const { parseRaid } = await import('../src/chat.mjs');
+  const raid = '@msg-id=raid;msg-param-login=somestreamer;msg-param-viewerCount=1500;tmi-sent-ts=1700000000123 :tmi.twitch.tv USERNOTICE #chan';
+  assert.deepEqual(parseRaid(raid), { t: 1700000000123, login: 'somestreamer', viewers: 1500 });
+  assert.equal(parseRaid(raid.replace('msg-id=raid', 'msg-id=sub')), null);
+  assert.equal(parseRaid(':tmi.twitch.tv PRIVMSG #chan :raid'), null);
+  assert.equal(parseRaid('@msg-id=raid :tmi.twitch.tv NOTICE #chan'), null);
+});
+
+test('the chat client emits `raid` from a delivered notice', () => withFakeSockets(() => {
+  const chat = new TwitchChat('chan').connect();
+  const seen = [];
+  chat.on('raid', (r) => seen.push(r));
+  FakeSocket.made[0].openUp();
+  FakeSocket.made[0].deliver('@msg-id=raid;msg-param-login=x;msg-param-viewerCount=40;tmi-sent-ts=5 :tmi.twitch.tv USERNOTICE #chan');
+  chat.close();
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].viewers, 40);
+}));

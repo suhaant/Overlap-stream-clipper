@@ -127,6 +127,8 @@ export class TwitchChat extends EventEmitter {
 
     const m = line.match(/^@(\S*) :(\w+)!\S+ PRIVMSG #\S+ :(.*)$/);
     if (!m) {
+      const raid = parseRaid(line);
+      if (raid) { this.emit('raid', raid); return; }
       if (line.includes(' ROOMSTATE ')) this.emit('roomstate', line);
       return;
     }
@@ -163,6 +165,38 @@ export class TwitchChat extends EventEmitter {
     this.watchdog = null;
     this.ws?.close();
   }
+}
+
+/**
+ * A raid notice: another streamer ending their broadcast and sending their
+ * audience here.
+ *
+ * Twitch announces it as `USERNOTICE` with `msg-id=raid`, which needs the
+ * `twitch.tv/commands` capability this client already requests. It matters
+ * because a raid is the one event that produces a crowd-shaped spike with no
+ * moment behind it: hundreds of new people arrive within seconds and paste the
+ * same raid emote or message, which is convergence in the exact shape the
+ * detector is built to reward. Nothing in the chat text distinguishes it from
+ * a real reaction, so the only reliable signal is the notice itself.
+ *
+ * Returns null for anything that is not a raid, including malformed lines.
+ */
+export function parseRaid(line) {
+  if (!line.includes(' USERNOTICE ')) return null;
+  const tagStr = line.match(/^@(\S*) /)?.[1];
+  if (!tagStr) return null;
+  const tags = {};
+  for (const pair of tagStr.split(';')) {
+    const i = pair.indexOf('=');
+    if (i > 0) tags[pair.slice(0, i)] = pair.slice(i + 1);
+  }
+  if (tags['msg-id'] !== 'raid') return null;
+  const viewers = Number(tags['msg-param-viewerCount']);
+  return {
+    t: tags['tmi-sent-ts'] ? Number(tags['tmi-sent-ts']) : Date.now(),
+    login: tags['msg-param-login'] || tags.login || null,
+    viewers: Number.isFinite(viewers) ? viewers : null,
+  };
 }
 
 /**
