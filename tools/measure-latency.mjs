@@ -22,7 +22,7 @@
 import { readFileSync } from 'node:fs';
 import { recordedChannels, recordedSpan, readRange } from '../src/chatlog.mjs';
 import { loadModel, scorerFor } from '../src/score.mjs';
-import { OnlineDetector } from '../src/online.mjs';
+import { OnlineDetector, calibrationFor } from '../src/online.mjs';
 
 const CHAT_DIR = 'data/chat';
 const only = process.argv[2] && !process.argv[2].startsWith('--') ? process.argv[2] : null;
@@ -48,7 +48,7 @@ let ticks = 0, fires = 0, hours = 0;
  */
 const AUTO = process.argv.includes('--no-calibrate')
   ? null
-  : (JSON.parse(readFileSync('data/model.json', 'utf8')).online?.autoCalibrate ?? null);
+  : calibrationFor(JSON.parse(readFileSync('data/model.json', 'utf8')).online?.autoCalibrate);
 let calibrations = 0;
 const solves = [];
 /** Per-channel cost, because a dead channel and a 20k-message one are not the

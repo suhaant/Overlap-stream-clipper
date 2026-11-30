@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { OnlineDetector, advance, advanceScored, calibrateThreshold, solveThreshold, toCandidate } from '../src/online.mjs';
+import { OnlineDetector, advance, advanceScored, calibrateThreshold, solveThreshold, toCandidate, CALIBRATION, calibrationFor } from '../src/online.mjs';
 
 /** A detector driven by scores directly, bypassing feature building. */
 const det = (threshold = 0.5, opts = {}) => new OnlineDetector(() => 0, threshold, opts);
@@ -200,4 +200,72 @@ test('suppression only ever extends', () => {
   d.suppressUntil(5000);
   d.suppressUntil(2000);
   assert.equal(d.quietUntil, 5000);
+});
+
+/**
+ * The window the threshold is solved against is not the same thing as the
+ * period of the rate it is solved for, and conflating them is what made the
+ * calibrator spend a busy hour's budget in a dead one.
+ */
+test('the calibration window is longer than the hour its target is quoted in', () => {
+  // A window equal to the target's period forces the rate hour by hour, which
+  // is rate-holding by construction. See the comment on windowMs.
+  assert.ok(CALIBRATION.windowMs > 60 * 60_000,
+    'a one-hour window cannot distinguish a dead hour from a busy one');
+  assert.equal(CALIBRATION.windowMs, 4 * 60 * 60_000);
+});
+
+test('a quiet stretch after a busy one fires less, and only a long window sees that', () => {
+  /**
+   * Three hours of strong scores, then one weak hour. The weak hour is the
+   * hasanabi case: a dead stretch of a channel that is normally busy.
+   *
+   * With a one-hour window the calibrator has nothing but the weak hour to
+   * look at by the time it reaches it, so it lowers the threshold until the
+   * weak hour fires at the target too. With four hours of history the strong
+   * hours are still in view and the threshold stays where they put it.
+   */
+  const series = [];
+  let t = 0;
+  const push = (hours, peak) => {
+    for (let i = 0; i < hours * 3600; i++, t += 1000) {
+      // A peak every four minutes, so the state machine has something to arm
+      // on, against a quiet floor.
+      series.push({ t, s: i % 240 < 3 ? peak : 0.05 });
+    }
+  };
+  push(3, 0.9);
+  const quietFrom = t;
+  push(1, 0.45);
+
+  const firesInQuietHour = (windowMs) => {
+    const det = new OnlineDetector(null, 0.99, {
+      autoCalibrate: { firesPerHour: 6, windowMs, minSpanMs: 20 * 60_000, everyMs: 60_000, iterations: 22 },
+    });
+    let fires = 0;
+    for (const { t, s } of series) {
+      const f = advanceScored(det, t, s);
+      if (f && t >= quietFrom) fires++;
+    }
+    return fires;
+  };
+
+  const short = firesInQuietHour(60 * 60_000);
+  const long = firesInQuietHour(4 * 60 * 60_000);
+  assert.ok(short > long,
+    `a rolling hour fired ${short} times in the quiet hour, four hours fired ${long}`);
+});
+
+test('a model trained before a knob changed does not pin the old value', () => {
+  // data/model.json was written when windowMs was one hour. The decision that
+  // belongs to the model is the rate; the window belongs to this code.
+  const stored = { firesPerHour: 6, windowMs: 3600000, minSpanMs: 1200000, everyMs: 60000, iterations: 22 };
+  const merged = calibrationFor(stored);
+  assert.equal(merged.windowMs, CALIBRATION.windowMs);
+  assert.equal(merged.firesPerHour, 6);
+  assert.equal(calibrationFor(null), null);
+});
+
+test('a stored calibration with no rate falls back to the current default', () => {
+  assert.equal(calibrationFor({}).firesPerHour, CALIBRATION.firesPerHour);
 });

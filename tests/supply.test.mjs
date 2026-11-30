@@ -180,3 +180,27 @@ test('a channel with no archive VODs reports why instead of guessing', async () 
   assert.equal(r.supply, null);
   assert.match(r.error, /no archive VODs/);
 });
+
+test('the multiplier turns supply into a precision/recall dial', () => {
+  const s = supplyFrom([span(Array(10).fill(9))]);
+  assert.equal(targetFor(s, { multiplier: 1 }).firesPerHour, 9);
+  assert.equal(targetFor(s, { multiplier: 1.5 }).firesPerHour, 13.5);
+  assert.equal(targetFor(s, { multiplier: 0.5 }).firesPerHour, 4.5);
+  // The measured supply is still reported as itself, so a run's export says
+  // what the channel has as well as what the detector was told to do.
+  assert.equal(targetFor(s, { multiplier: 2 }).measured, 9);
+  assert.match(targetFor(s, { multiplier: 2 }).reason, /at 2x/);
+});
+
+test('the multiplier is still bounded by review capacity', () => {
+  const s = supplyFrom([span(Array(10).fill(9))]);
+  const t = targetFor(s, { multiplier: 4 });
+  assert.equal(t.firesPerHour, SUPPLY.max);
+  assert.match(t.reason, /review capacity/);
+});
+
+test('the default multiplier is 1, so supply is the target unless asked', () => {
+  assert.equal(SUPPLY.multiplier, 1);
+  const s = supplyFrom([span(Array(10).fill(9))]);
+  assert.equal(targetFor(s).firesPerHour, targetFor(s, { multiplier: 1 }).firesPerHour);
+});

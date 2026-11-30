@@ -231,13 +231,14 @@ measured across all ticks it is ~4,500.
 ## Reproducing
 
 ```bash
-npm test                 # 131 tests
+npm test                 # 138 tests
 npm run build-dataset    # chat + labels -> feature rows
 npm run evaluate         # the table above
 npm run train            # fit and calibrate the live detector
 npm run measure-latency  # the timing numbers
 npm run ceiling          # fire budget against real moment supply
 npm run supply <chans>   # moments/hour each channel actually supplies
+npm run calibrator-modes # what the live calibrator should hold steady
 ```
 
 The fire rate each channel is calibrated to is measured, not typed in. Over

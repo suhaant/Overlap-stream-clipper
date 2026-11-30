@@ -56,6 +56,26 @@ export const SUPPLY = {
   /** What to use when the estimate is missing or too thin. */
   fallbackPerHour: 6,
   /**
+   * Fire at this multiple of the channel's supply.
+   *
+   * The dial, and the one knob here that is a product decision rather than a
+   * measurement. `npm run calibrator-modes -- --sweep` over 20 channels:
+   *
+   *   target        fires/h   precision   recall
+   *   0.5x supply       5.3       0.428    0.220
+   *   1x supply         9.9       0.404    0.389
+   *   1.5x supply      14.0       0.351    0.480
+   *   2x supply        18.3       0.320    0.570
+   *   3x supply        25.5       0.273    0.678
+   *   4x supply        28.7       0.250    0.698
+   *
+   * No cliff anywhere -- precision falls smoothly, so there is no operating
+   * point the measurement picks out as correct. It is a straight trade against
+   * how many clips a person will review per streaming hour, and 1x is the
+   * conservative end of it rather than an optimum.
+   */
+  multiplier: 1,
+  /**
    * Clamps. The floor keeps a quiet channel audible rather than effectively
    * muting it; the ceiling is review capacity, since 20/hour is a clip every
    * three minutes and nobody watches more than that per streaming hour.
@@ -123,7 +143,7 @@ export function supplyFrom(spans) {
  * should still happen.
  */
 export function targetFor(supply, opts = {}) {
-  const { fallbackPerHour, minHours, min, max } = { ...SUPPLY, ...opts };
+  const { fallbackPerHour, minHours, min, max, multiplier } = { ...SUPPLY, ...opts };
   const fallback = (reason) => ({ firesPerHour: fallbackPerHour, measured: null, reason });
 
   if (!supply || !Number.isFinite(supply.perHour)) return fallback('no clip history to measure');
@@ -131,16 +151,20 @@ export function targetFor(supply, opts = {}) {
     return fallback(`only ${supply.activeHours} active hours measured, need ${minHours}`);
   }
 
-  const raw = supply.perHour;
+  const raw = supply.perHour * multiplier;
   const clamped = Math.min(max, Math.max(min, raw));
+  const dial = multiplier === 1 ? '' : ` at ${multiplier}x`;
   const reason = clamped === raw
-    ? `${raw.toFixed(1)} moments in a median active hour (${supply.activeHours} hours, ` +
-      `${supply.p25}-${supply.p75} across the middle half)`
+    ? `${supply.perHour.toFixed(1)} moments in a median active hour${dial} ` +
+      `(${supply.activeHours} hours, ${supply.p25}-${supply.p75} across the middle half)`
     : `${raw.toFixed(1)}/hour clamped to ${clamped} (${raw > clamped ? 'review capacity' : 'floor'})`;
 
   return {
     firesPerHour: Number(clamped.toFixed(2)),
-    measured: Number(raw.toFixed(2)),
+    // What the channel supplies, not what we decided to do about it. The two
+    // differ whenever the multiplier or a clamp is in play, and a scored run
+    // needs both to say whether a low recall was the model or the budget.
+    measured: Number(supply.perHour.toFixed(2)),
     bimodal: isBimodal(supply),
     reason: isBimodal(supply)
       ? `${reason}; this channel has no single rate, so the target is a guess at the middle`

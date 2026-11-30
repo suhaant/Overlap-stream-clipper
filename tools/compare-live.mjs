@@ -22,7 +22,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { TwitchChat } from '../src/chat.mjs';
 import { SpikeDetector } from '../src/detector.mjs';
-import { OnlineDetector, toCandidate } from '../src/online.mjs';
+import { OnlineDetector, toCandidate, calibrationFor } from '../src/online.mjs';
 import { loadModel, scorerFor } from '../src/score.mjs';
 import { chatHighlights } from '../src/caption.mjs';
 import { buildRow } from '../src/windowrow.mjs';
@@ -112,8 +112,9 @@ const chat = new TwitchChat(channel).connect();
 chat.on('error', () => {});
 
 // ---- the model's own causal rule -------------------------------------------
-const autoCalibrate = model.online?.autoCalibrate
-  ? { ...model.online.autoCalibrate, ...(rateOverride ? { firesPerHour: rateOverride } : {}) }
+const base = calibrationFor(model.online?.autoCalibrate);
+const autoCalibrate = base
+  ? { ...base, ...(rateOverride ? { firesPerHour: rateOverride } : {}) }
   : null;
 if (autoCalibrate) {
   console.log(`self-calibrating  ${autoCalibrate.firesPerHour}/hour per channel, ` +

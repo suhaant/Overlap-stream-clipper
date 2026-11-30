@@ -1452,3 +1452,110 @@ budget in a dead hour as in a busy one. That is precisely the hasanabi failure
 false positive. Holding the rate constant per channel was the right fix for a
 threshold that was not comparable across channels, and it is the wrong
 behaviour across hours within one. Not fixed here; the next thing to measure.
+
+### The calibrator was holding the rate over the wrong window
+
+I accused the self-calibrator of spending a busy hour's budget in a dead one,
+and said so before measuring it. Half of that was wrong and the other half had
+a one-line fix.
+
+The accusation rested on "it holds a fire rate, so it must flatten the hours".
+It does hold a fire rate, but over a *rolling window*, and the window was one
+hour — the same period the target is quoted in. That coincidence is what forced
+the rate hour by hour. Solve the same target against four hours of history and
+the rate is only held on average, so an hour that is genuinely better fires
+more.
+
+`npm run calibrator-modes`, 20 channels, 77 measurable channel-hours, held out
+by channel:
+
+```
+window          fires/h   precision   recall   hour corr   quiet/busy   target hit
+1h (shipped)        9.8       0.395    0.378       0.208         1.22          82%
+2h                 10.0       0.396    0.386       0.241         1.16          81%
+4h                  9.9       0.404    0.389       0.416         1.32          81%
+8h                  9.8       0.403    0.384       0.392         1.27          80%
+all history         9.8       0.403    0.384       0.392         1.27          80%
+```
+
+`hour corr` is the correlation, within a channel, between the fires in an hour
+and the moments that actually happened in it. `quiet/busy` is fires in the
+busiest third of a channel's hours over fires in the quietest third; **real
+supply is 8.9 moments/hour in the quietest third and 16.0 in the busiest, a
+ratio of 1.79**, so that is the number a design tracking supply would match.
+
+Four hours wins on all of it: correlation 0.208 → 0.416, ratio 1.22 → 1.32,
+and precision and recall both nudge up rather than paying for it. Paired over
+the 12 channels with enough measurable hours the correlation gain is **+0.112,
+t = 2.34, 9 of 12 improving** — significant, on twelve channels, so suggestive
+rather than settled.
+
+Longer is not better. Eight hours and unbounded history both land at 0.392,
+behind four. Long enough that one hour cannot set the operating point, short
+enough to still follow a channel that changes what it is doing.
+
+#### A fixed threshold is worse, which is the part I had backwards
+
+The obvious alternative — calibrate once per channel, then hold the threshold —
+tracks the hours *less* well than rate-holding does:
+
+```
+mode           fires/h   precision   recall   hits its own target   hour corr   quiet/busy
+fixed6              5.9       0.364    0.210                   33%       0.268         1.15
+rateHold            9.8       0.395    0.378                   82%       0.208         1.22
+growing             9.8       0.403    0.384                   80%       0.392         1.27
+fixedSupply        10.2       0.402    0.400                   96%       0.298         1.20
+```
+
+`fixedSupply` solves one threshold over the channel's whole span and never
+moves it — the oracle version of holding a threshold, with information no live
+detector has. It hits its target rate most precisely (96%) and still tracks the
+hours worse than a four-hour rolling solve.
+
+The reason is in the feature set. Every one of the model's 15 features is a
+ratio to its own rolling baseline — `messages_r4` is messages in 4 seconds
+over the last 30, and so on down the list. That is deliberate and it is why the
+scorer works across channels at all, but it makes the scores **level-blind**: a
+great hour and an ordinary one produce the same score distribution, so a fixed
+threshold fires at the same rate through both. Rate-holding tracks hours only
+because its solve lags, and a lagging controller leans into whatever direction
+the channel is already moving.
+
+So hour tracking is capped by the scorer, not the calibrator. And the obvious
+patch for that does not look promising either: absolute chat level against
+moments in the same hour is r = 0.369 pooled, 0.327 within channel, but only 8
+of 13 channels positive and five negative, on 3-7 hours each. Weak and
+inconsistent. Not attempted.
+
+#### One latent bug fell out of this
+
+`data/model.json` stores the whole `autoCalibrate` object, `windowMs` included,
+and watch.mjs handed it straight to the detector. So widening the window in
+`CALIBRATION` changed nothing for any model already trained — the stored 3600000
+won. `calibrationFor` now takes the rate from the model file and every
+mechanical knob from the current code, which is where each of them belongs.
+
+#### The target is a dial, and no measurement picks a point on it
+
+`npm run calibrator-modes -- --sweep`, as a multiple of each channel's own
+supply:
+
+```
+target          fires/h    hits   precision   recall
+0.5x supply        5.3     243       0.428    0.220
+1x supply          9.9     429       0.404    0.389
+1.5x supply       14.0     530       0.351    0.480
+2x supply         18.3     629       0.320    0.570
+3x supply         25.5     748       0.273    0.678
+4x supply         28.7     771       0.250    0.698
+```
+
+**No cliff anywhere.** Precision falls smoothly from 0.43 to 0.25 while recall
+rises from 0.22 to 0.70, so there is no operating point the data argues for.
+`SUPPLY.multiplier` exposes it; 1x is the conservative end rather than an
+optimum, and the honest input is how many clips a person will watch per
+streaming hour.
+
+(Precision here is against every clustered press event, which is what a live
+run is scored against, not the benchmark's top-6-per-hour subset. It is not
+comparable to the 0.141 held-out figure.)

@@ -75,14 +75,57 @@ export const DEFAULTS = {
  * This reads no labels. It uses only scores the detector has already computed
  * on chat it has already seen, which is information a live detector genuinely
  * has, so a channel calibrated this way is not leaking its own ground truth.
+ *
+ * What it holds steady is the rate AVERAGED OVER `windowMs`, which is four
+ * hours rather than one. That distinction is the whole of the hour-tracking
+ * behaviour: see `windowMs` below.
  */
 export const CALIBRATION = {
   firesPerHour: 6,
-  windowMs: 60 * 60_000,   // history the threshold is solved against
+  /**
+   * History the threshold is solved against. Four hours, not one.
+   *
+   * A window equal to the target's own period makes the calibrator hold the
+   * rate hour by hour, which is the same budget in a dead hour as in a busy
+   * one. Measured over 20 channels and 77 channel-hours
+   * (`npm run calibrator-modes`), real supply is 8.9 moments in the quietest
+   * third of a channel's hours against 16.0 in the busiest -- a ratio of 1.79
+   * the detector ought to track. A one-hour window tracked 1.22 of it; four
+   * hours tracks 1.32, and the correlation between an hour's fires and its
+   * real moments goes from 0.208 to 0.416. Paired over the 12 channels with
+   * enough measurable hours that is +0.112, t = 2.34, 9 of 12 improving --
+   * significant but on twelve channels, so suggestive rather than settled.
+   *
+   * Precision and recall both nudged up rather than paying for it (0.395 to
+   * 0.404 and 0.378 to 0.389), so this is not a trade.
+   *
+   * Longer is not better: 8 hours and unbounded history both came in at 0.392,
+   * slightly behind 4. Long enough that one hour cannot set the operating
+   * point, short enough to still follow a channel that changes what it is
+   * doing.
+   */
+  windowMs: 4 * 60 * 60_000,
   minSpanMs: 20 * 60_000,  // below this, keep using the global fallback
   everyMs: 60_000,         // re-solve at most this often
   iterations: 22,
 };
+
+/**
+ * A model's stored calibration, with this code's knobs rather than the ones
+ * that were current when it was trained.
+ *
+ * `firesPerHour` is a decision that belongs to the model file -- or, now, to
+ * the channel, via src/supply.mjs. Everything else -- how much history the
+ * threshold is solved against, how often, how finely -- is a property of this
+ * code. Pinning those in the model file means a change to them silently fails
+ * to apply to any model already trained, which is exactly what happened when
+ * `windowMs` went from one hour to four: `data/model.json` still said 3600000
+ * and watch.mjs was handing it straight to the detector.
+ */
+export function calibrationFor(stored) {
+  if (!stored) return null;
+  return { ...CALIBRATION, firesPerHour: stored.firesPerHour ?? CALIBRATION.firesPerHour };
+}
 
 export class OnlineDetector {
   /**

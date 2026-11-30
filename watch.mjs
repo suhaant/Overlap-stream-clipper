@@ -7,7 +7,7 @@ import { classify, score } from './src/classify.mjs';
 import { chatHighlights } from './src/caption.mjs';
 import { StreamBuffer } from './src/buffer.mjs';
 import { renderClip } from './src/render.mjs';
-import { OnlineDetector, toCandidate } from './src/online.mjs';
+import { OnlineDetector, toCandidate, calibrationFor } from './src/online.mjs';
 import { loadModel, scorerFor } from './src/score.mjs';
 import { ClipDeduper } from './src/dedupe.mjs';
 import { enqueue } from './src/queue.mjs';
@@ -48,7 +48,7 @@ if (USE_MODEL) {
   }
   scoreRow = scorerFor(model);
   fireThreshold = model.online?.threshold;
-  autoCalibrate = model.online?.autoCalibrate ?? null;
+  autoCalibrate = calibrationFor(model.online?.autoCalibrate);
   if (!Number.isFinite(fireThreshold)) {
     console.error('model has no calibrated firing threshold. Retrain: npm run train');
     process.exit(1);
@@ -93,7 +93,9 @@ if (USE_MODEL && autoCalibrate) {
       (t.measured === null ? ' (fallback)' : ''));
   }
   console.log(`\nthat takes ${autoCalibrate.minSpanMs / 60_000} minutes of this channel's own ` +
-    `scores to engage; until then the threshold above is the cold start\n`);
+    `scores to engage; until then the threshold above is the cold start`);
+  console.log(`solved against ${autoCalibrate.windowMs / 3_600_000}h of history, so a quiet hour ` +
+    `fires less than a busy one rather than the same\n`);
 }
 
 /** The moment is in the past by the time chat finishes reacting; let the buffer catch up. */
