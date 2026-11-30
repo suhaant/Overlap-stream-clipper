@@ -1248,3 +1248,108 @@ sampled set should be re-probed before being quoted.
 
 `rateOf` now lives in `src/chat.mjs` with a test, because the rule it has to
 obey — measure on Twitch's clock, never ours — has now been broken twice.
+
+## 90 minutes live, two channels: precision 0.188, and the calibration target is wrong
+
+First live run long enough to measure anything. hasanabi and ludwig, both held
+out of training, 90 minutes, model path, self-calibration on. Ground truth has
+landed in full — `check-fires` reports 0 clips unplaceable on a VOD, so these
+are measurements rather than the empty result an immediate check gives.
+
+```
+                fires   hits  precision   95% CI            real moments  recall
+hasanabi          8       0     0.000     [0.000, 0.324]          4        0.000
+ludwig            8       3     0.375     [0.137, 0.694]         26        0.115
+pooled           16       3     0.188     [0.066, 0.430]         30        0.100
+```
+
+**Precision 0.188 — about one fire in five is a moment someone actually
+clipped.** The offline held-out benchmark says 0.141, and 0.188 sits
+comfortably inside its interval, so the live pipeline is performing as the
+benchmark predicted. That is the main result: nothing about going live made it
+worse.
+
+The intervals are wide because n=16. Nothing here separates 0.000 from 0.375.
+
+### The 6/hour target is a fixed number and moment supply is not
+
+The thing worth taking from this run is not the precision. It is this:
+
+```
+                 real moments/hour    calibrated to
+hasanabi               2.66              6/hour
+ludwig                17.32              6/hour
+```
+
+**A 6.5x difference in how often a clippable moment actually happens, and both
+channels were calibrated to fire at the same rate.** On hasanabi that is firing
+six times an hour at a channel that produces under three — guaranteed false
+positives, and 0/8 is what it looks like. On ludwig it is firing six times
+against seventeen, which caps recall at 0.35 before the model is even
+consulted; it got 0.115.
+
+Self-calibration fixed the problem it was built for. Channels used to differ
+30.9x in fire rate and now differ 8.9x, and hasanabi came in at **6.00/hour
+after calibration engaged, exactly the target**. But it solves for a rate
+somebody typed, and that rate is right for neither of these channels. The
+honest target is the channel's own moment supply, which chat cannot observe —
+though the clip button can, historically, per channel, before onboarding.
+
+ludwig came in at 4.28/hour against the same 6 target, and his chat averaged 59
+msg/min over the run. Below roughly 75/min `buildRow` has nothing to score, so
+there were not enough scorable windows for the calibrator to reach its target
+even by lowering the threshold as far as it goes. Signal-limited, the same
+finding as the recall diagnosis.
+
+### The latency fix holds across sixteen cuts
+
+```
+           max     mean   over 8s
+hasanabi   8.1s    4.6s     1
+ludwig     7.0s    3.2s     0
+```
+
+Fifteen of sixteen clips cut from 8 or 9 segments. The one 8.1s is tick
+granularity, not the old bug: the settle window expires at 8.0s and the
+decision is taken on the next one-second tick, so the real bound is 8s plus a
+tick. The bug this replaced produced 29.8s and single-segment clips. Worth
+stating that way in RESULTS rather than as a flat 8s.
+
+### Kinds split by channel, which is either a feature or a gap
+
+hasanabi fired funny=5 shock=2 unclear=1; ludwig unclear=7 shock=1. Seven of
+ludwig's eight found no dominant reaction pattern, and `unclear` also selects
+the generic hook text, so those clips are captioned with the fallback. Either
+his chat reacts in ways `classify` was not built around, or it is defaulting.
+Unresolved.
+
+## A silently dead video buffer shipped a 1.05-second clip
+
+The same run cut one clip 1.05 seconds long instead of 30. hasanabi ended his
+stream 76 minutes in. Chat outlives a broadcast — the raid, the trivia bot, the
+goodbyes — so the detector went on firing with nothing behind it.
+
+Three defects, all of them the same shape as the chat recorder's dead sockets:
+
+1. **`spawn` with no exit handler, and `stderr.on('data', () => {})`.** ffmpeg
+   died and nothing noticed; the reason it gave was discarded. The prune timer
+   kept running, deleting what footage was left.
+2. **`segments()` gave the newest segment `endMs: Date.now()`,** on the
+   reasoning that it is still being written. It is — until the writer dies, and
+   then one stale file claims to extend to the present forever. So a buffer
+   with no live footage still passed "does any segment cover this window?".
+3. **`extract` computed `coveredMs` and no caller ever read it.** One stale
+   4-second fragment overlapping a 30-second request counted as success.
+
+Fixed: the recorder's exit is observed and reported with its stderr tail, the
+newest segment ends at `mtime + 2 x segmentSec` (identical to now while ffmpeg
+is writing, honest once it is not), and `extract` refuses below
+`COVERAGE_FLOOR` of 0.75 — not 1.0, because the newest segment is genuinely
+mid-write when a clip is asked for. The refusal says why, naming how long ago
+the recorder died.
+
+The clip is rejected in the queue with that reason rather than deleted.
+
+**Twice in one night, the same failure mode:** a component stopped working and
+reported nothing, because every signal was the absence of one. Worth assuming
+the remaining long-running pieces have it too.

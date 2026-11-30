@@ -115,15 +115,21 @@ then suppress for 45s.
 ```
 compute per channel-second    0.221 ms    (busiest channel, 158 msg/min)
 channels per core             ~4,500
-decision latency              p50 3.0s   p90 8.0s   max 8.0s (hard bound)
+decision latency, replay      p50 3.0s   p90 8.0s   max 8.0s
+decision latency, live        mean 4.0s  max 8.1s   (16 cuts, 2 channels, 90 min)
 ```
 
-The settle window bounds this only while the clock keeps ticking. It did not:
-cutting a clip shelled out synchronously, freezing the event loop so the
-detector's one-second tick stopped, and a moment on a live run committed 29.8s
-after its peak. Fixed, with a test, but the figures above were measured in
-replay where no clip is cut, so they describe the detector rather than the
-running system.
+The settle window bounds this only while the clock keeps ticking, and it once
+did not: cutting a clip shelled out synchronously and froze the event loop, so
+the detector's one-second tick stopped and a moment committed 29.8s after its
+peak. Fixed, with a test. The live row above is the measurement that confirms
+it — 16 clips cut on a running system, 15 of them from the expected 8-9 buffer
+segments.
+
+**The bound is 8s plus one tick, not 8s.** The settle window expires at 8.0s
+but the decision is taken on the next one-second tick, so 8.1s is the
+structure rather than a violation. The earlier replay figures could not show
+this, because in replay no clip is ever cut.
 Clips are cut retroactively from a rolling buffer, so waiting for the peak
 costs nothing but the wait.
 

@@ -106,6 +106,18 @@ for (const ch of channels) {
   try {
     buffer = new StreamBuffer(ch, { dir: `buffer/${ch}` }).start();
     console.log(`[${ch}] recording buffer + watching chat`);
+    /**
+     * Say it out loud when the recorder stops.
+     *
+     * Chat outlives a broadcast -- people keep talking through the raid, the
+     * trivia bot, the goodbyes -- so the detector happily goes on firing with
+     * no footage behind it. hasanabi ended his stream 76 minutes into a
+     * 90-minute run and nothing in the output said so; the only trace was one
+     * clip that came out 1.05 seconds long.
+     */
+    buffer.onExit = (info) => console.log(
+      `[${ch}] !! stream recorder stopped (${info.signal ?? `exit ${info.code}`}` +
+      `${info.stderr ? `: ${info.stderr}` : ''}). Chat may continue; no more clips can be cut.`);
   } catch (e) {
     console.log(`[${ch}] cannot buffer: ${e.message}`);
     continue;
@@ -156,7 +168,12 @@ for (const ch of channels) {
       } catch (e) {
         console.log(`[${ch}]   extract failed: ${e.message.slice(0, 120)}`); return;
       }
-      if (!ex) { console.log(`[${ch}]   no buffered video covering that window yet`); return; }
+      if (!ex) {
+        const why = buffer.lastSkip;
+        console.log(`[${ch}]   no clip: ${why?.reason ?? 'no buffered video covering that window'}` +
+          (why?.haveMs ? ` (${(why.haveMs / 1000).toFixed(1)}s of ${(why.wantMs / 1000).toFixed(0)}s)` : ''));
+        return;
+      }
 
       const out = `clips/${ch}-${spike.id}-${cls.kind}.mp4`;
       try {

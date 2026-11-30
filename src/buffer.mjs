@@ -20,6 +20,15 @@ import { ffmpegBin } from './ffmpeg.mjs';
  * Segments are named by wall-clock start time (strftime), so mapping a spike's
  * timestamps onto files is arithmetic rather than bookkeeping.
  */
+/**
+ * How much of a requested window the footage has to actually cover.
+ *
+ * Not 1.0: the newest segment is still being written when a clip is asked
+ * for, so demanding the whole window would reject the ordinary case of a
+ * moment that has only just ended.
+ */
+export const COVERAGE_FLOOR = 0.75;
+
 export class StreamBuffer {
   constructor(channel, { dir, segmentSec = 4, retainSec = 900, maxBytes = 1.5e9 } = {}) {
     this.channel = channel;
@@ -65,10 +74,36 @@ export class StreamBuffer {
       join(this.dir, 'seg_%Y%m%d-%H%M%S.ts'),
     ];
     this.proc = spawn(ffmpegBin(), args);
-    this.proc.stderr.on('data', () => {});
+
+    /**
+     * Notice when the recorder dies.
+     *
+     * It used to be `stderr.on('data', () => {})` and no exit handler at all,
+     * which is the same shape of bug as the chat recorder's dead sockets: the
+     * thing stops working and nothing says so. When hasanabi ended his stream
+     * 76 minutes into a 90-minute run, ffmpeg exited, the prune timer went on
+     * deleting what was left, and the detector went on firing on chat that
+     * outlives a broadcast -- so a fire landed with no footage behind it and
+     * produced a 1-second clip. The tail of stderr is kept because the reason
+     * ffmpeg gave was being thrown away.
+     */
+    this.exited = null;
+    let tail = '';
+    this.proc.stderr.on('data', (d) => { tail = (tail + d).slice(-500); });
+    this.proc.on('error', (e) => { this.exited = { code: null, error: e.message, stderr: tail }; });
+    this.proc.on('close', (code, signal) => {
+      // SIGINT is stop() doing its job, not a death.
+      if (signal === 'SIGINT') return;
+      this.exited = { code, signal, stderr: tail.trim().slice(-200), at: Date.now() };
+      this.onExit?.(this.exited);
+    });
+
     this.pruneTimer = setInterval(() => this.prune(), 30000);
     return this;
   }
+
+  /** True while the recorder is still running. */
+  healthy() { return Boolean(this.proc) && !this.exited; }
 
   stop() {
     clearInterval(this.pruneTimer);
@@ -93,8 +128,29 @@ export class StreamBuffer {
       .sort((a, b) => a.startMs - b.startMs)
       .map((s, i, all) => ({
         ...s,
-        // The last segment is still being written, so its end is "now".
-        endMs: i + 1 < all.length ? all[i + 1].startMs : Date.now(),
+        /**
+         * A segment ends where the next one starts. The newest has no next
+         * one, so its end is bounded by how recently it was written.
+         *
+         * This used to be a flat `Date.now()`, on the reasoning that the last
+         * segment is still being written. It is -- right up until the recorder
+         * dies, and then that one stale file goes on claiming to extend to the
+         * present moment forever. Which means a buffer with no live footage at
+         * all still satisfies "does any segment cover this window?", and
+         * `extract` cheerfully cuts a clip out of a single stale fragment. One
+         * ran 1.05 seconds instead of 30.
+         *
+         * mtime is the honest bound: while ffmpeg is writing, it is now, so
+         * nothing changes for a healthy buffer. One segment of grace past it
+         * covers write buffering.
+         */
+        endMs: i + 1 < all.length ? all[i + 1].startMs : Math.min(
+          Date.now(),
+          (() => {
+            try { return statSync(s.path).mtimeMs + this.segmentSec * 2000; }
+            catch { return s.startMs; }
+          })(),
+        ),
       }));
   }
 
@@ -148,12 +204,44 @@ export class StreamBuffer {
    * clips in that run were cut from a single 4-second segment.
    */
   extract(startMs, endMs, outPath) {
+    this.lastSkip = null;
+    const want = endMs - startMs;
     const covering = this.segments().filter(s => s.startMs < endMs && s.endMs > startMs);
-    if (!covering.length) return null;
+    if (!covering.length) {
+      this.lastSkip = { reason: 'no segments overlap that window', wantMs: want, haveMs: 0 };
+      return null;
+    }
 
     // Guard against a segment still mid-write.
     const usable = covering.filter(s => { try { return statSync(s.path).size > 2048; } catch { return false; } });
-    if (!usable.length) return null;
+    if (!usable.length) {
+      this.lastSkip = { reason: 'the only segments there are still being written', wantMs: want, haveMs: 0 };
+      return null;
+    }
+
+    /**
+     * Refuse a window the footage does not actually cover.
+     *
+     * `coveredMs` has been computed here since the beginning and no caller
+     * ever looked at it, so "one stale 4-second fragment overlaps your
+     * 30-second request" counted as success and shipped a 1.05-second clip
+     * into the review queue as if it were a clip. A fire with no footage
+     * behind it is not a clip, and the honest answer is no clip.
+     *
+     * Three quarters, not all of it: the newest segment is mid-write at the
+     * moment of asking, so insisting on the full window would reject the
+     * normal case of a moment that has only just finished.
+     */
+    const have = Math.min(endMs, usable[usable.length - 1].endMs) - Math.max(startMs, usable[0].startMs);
+    if (have < want * COVERAGE_FLOOR) {
+      this.lastSkip = {
+        reason: this.exited
+          ? `the recorder died ${Math.round((Date.now() - this.exited.at) / 1000)}s ago`
+          : 'the buffer only holds part of that window',
+        wantMs: want, haveMs: Math.max(0, have),
+      };
+      return null;
+    }
 
     // Absolute paths, deliberately. The concat demuxer resolves relative entries
     // against the LIST FILE's directory, not the process working directory -- so a
