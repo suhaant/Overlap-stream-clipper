@@ -5,7 +5,8 @@ outcome — something that would survive review at the company this repo is aime
 Tick items off, and add new ones as they surface.
 
 ## Correctness and robustness
-- [ ] Twitch HLS manifest tokens expire mid-stream; detect the failure and re-resolve via yt-dlp instead of silently recording nothing
+- [x] Twitch HLS manifest tokens expire mid-stream; the buffer now re-resolves via yt-dlp and restarts ffmpeg with backoff (src/buffer.mjs). Untested against a real expiry: verify on a local multi-hour run
+- [ ] Restart leaves a footage gap of the backoff delay (1s+); `extract` handles it via the coverage floor, but a clip spanning a restart is cut from two discontinuous runs — check the concat output plays cleanly (needs local ffmpeg)
 - [x] Buffer has no disk ceiling — add a byte cap alongside `retainSec`, and a test
 - [x] Detect and drop duplicate clips when one moment opens two spikes across the refractory boundary (src/dedupe.mjs, first-wins; see follow-up below)
 - [ ] `stream.online` / `stream.offline` handling: a chat socket connects happily to an offline channel and sits silent, so liveness must not be inferred from a successful join

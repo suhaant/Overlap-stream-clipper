@@ -159,7 +159,11 @@ for (const ch of channels) {
      */
     buffer.onExit = (info) => console.log(
       `[${ch}] !! stream recorder stopped (${info.signal ?? `exit ${info.code}`}` +
-      `${info.stderr ? `: ${info.stderr}` : ''}). Chat may continue; no more clips can be cut.`);
+      `${info.stderr ? `: ${info.stderr}` : ''}${info.gaveUp ? `; gave up: ${info.gaveUp}` : ''}). ` +
+      `Chat may continue; no more clips can be cut.`);
+    buffer.onRestart = (r) => console.log(
+      `[${ch}] recorder restarted with a fresh manifest (attempt ${r.attempt}` +
+      `${r.expired ? ', token looked expired' : ''})`);
   } catch (e) {
     console.log(`[${ch}] cannot buffer: ${e.message}`);
     continue;

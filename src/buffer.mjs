@@ -29,8 +29,36 @@ import { ffmpegBin } from './ffmpeg.mjs';
  */
 export const COVERAGE_FLOOR = 0.75;
 
+/**
+ * Did ffmpeg stop because the manifest URL went bad, rather than the stream
+ * ending? Only used to label the restart in the log: either way the response is
+ * to re-resolve, and whether that works is what tells the two apart (an ended
+ * stream makes yt-dlp fail, an expired token makes it hand back a fresh URL).
+ */
+export function looksLikeExpiredToken(stderr = '') {
+  return /\b(401|403|forbidden|unauthori[sz]ed|token|expired)\b/i.test(stderr);
+}
+
+/** Restart delay: 1s, 2s, 4s ... capped at 30s. */
+export function restartDelayMs(attempt) {
+  return Math.min(30000, 1000 * 2 ** attempt);
+}
+
 export class StreamBuffer {
-  constructor(channel, { dir, segmentSec = 4, retainSec = 900, maxBytes = 1.5e9 } = {}) {
+  constructor(channel, {
+    dir, segmentSec = 4, retainSec = 900, maxBytes = 1.5e9,
+    // Seams for tests: both shell out to real binaries by default.
+    resolve: resolveFn, spawnFn = spawn, maxRestarts = 5, healthyRunMs = 60000,
+  } = {}) {
+    this.resolveFn = resolveFn;
+    this.spawnFn = spawnFn;
+    // Consecutive failed restarts before giving up. A run that lasts at least
+    // healthyRunMs resets the count, so a token that expires every few hours is
+    // handled forever, while a dead stream is abandoned after a bounded effort.
+    this.maxRestarts = maxRestarts;
+    this.healthyRunMs = healthyRunMs;
+    this.restarts = 0;
+    this.stopped = false;
     this.channel = channel;
     this.dir = dir || `buffer/${channel}`;
     this.segmentSec = segmentSec;
@@ -49,6 +77,7 @@ export class StreamBuffer {
 
   /** Resolve the live HLS manifest. yt-dlp handles Twitch's token dance for us. */
   resolveManifest() {
+    if (this.resolveFn) { this.manifest = this.resolveFn(this.channel); return this.manifest; }
     const out = execFileSync('yt-dlp', [
       '-g', '--no-warnings', '--no-playlist',
       `https://www.twitch.tv/${this.channel}`,
@@ -62,7 +91,14 @@ export class StreamBuffer {
   start() {
     mkdirSync(this.dir, { recursive: true });
     if (!this.manifest) this.resolveManifest();
+    this.stopped = false;
+    this.#launch();
+    this.pruneTimer = setInterval(() => this.prune(), 30000);
+    return this;
+  }
 
+  #launch() {
+    const launchedAt = Date.now();
     const args = [
       '-hide_banner', '-loglevel', 'error',
       '-i', this.manifest,
@@ -73,7 +109,7 @@ export class StreamBuffer {
       '-strftime', '1',
       join(this.dir, 'seg_%Y%m%d-%H%M%S.ts'),
     ];
-    this.proc = spawn(ffmpegBin(), args);
+    this.proc = this.spawnFn(ffmpegBin(), args);
 
     /**
      * Notice when the recorder dies.
@@ -93,19 +129,49 @@ export class StreamBuffer {
     this.proc.on('error', (e) => { this.exited = { code: null, error: e.message, stderr: tail }; });
     this.proc.on('close', (code, signal) => {
       // SIGINT is stop() doing its job, not a death.
-      if (signal === 'SIGINT') return;
+      if (signal === 'SIGINT' || this.stopped) return;
       this.exited = { code, signal, stderr: tail.trim().slice(-200), at: Date.now() };
-      this.onExit?.(this.exited);
+      this.#recover(launchedAt);
     });
+  }
 
-    this.pruneTimer = setInterval(() => this.prune(), 30000);
-    return this;
+  /**
+   * Twitch's manifest URL carries a signed token that expires after hours.
+   * When it does, ffmpeg's playlist fetches start failing and it exits -- and
+   * before this, that was final: the recorder stayed dead, `extract` refused
+   * every clip with "the recorder died", and a long run silently recorded
+   * nothing for the rest of the night. The old URL is useless, so ask yt-dlp
+   * for a new one and start again.
+   *
+   * If yt-dlp cannot resolve, the stream has ended and retrying is noise, so
+   * that gives up immediately rather than burning the retry budget.
+   */
+  #recover(launchedAt) {
+    if (Date.now() - launchedAt >= this.healthyRunMs) this.restarts = 0;
+    const info = this.exited;
+    if (this.restarts >= this.maxRestarts) { this.onExit?.({ ...info, gaveUp: 'too many restarts' }); return; }
+    const delay = restartDelayMs(this.restarts++);
+    this.restartTimer = setTimeout(() => {
+      if (this.stopped) return;
+      try {
+        this.resolveManifest();
+      } catch (e) {
+        this.onExit?.({ ...info, gaveUp: `could not re-resolve: ${String(e.message).slice(0, 100)}` });
+        return;
+      }
+      this.exited = null;
+      this.#launch();
+      this.onRestart?.({ attempt: this.restarts, expired: looksLikeExpiredToken(info.stderr), stderr: info.stderr });
+    }, delay);
+    this.restartTimer.unref?.();
   }
 
   /** True while the recorder is still running. */
   healthy() { return Boolean(this.proc) && !this.exited; }
 
   stop() {
+    this.stopped = true;
+    clearTimeout(this.restartTimer);
     clearInterval(this.pruneTimer);
     this.proc?.kill('SIGINT');
   }
