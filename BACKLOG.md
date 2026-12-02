@@ -15,7 +15,8 @@ Tick items off, and add new ones as they surface.
 - [ ] Commit replay fixtures so the detector tests run without live data
 
 ## Detection quality
-- [ ] Dedupe is first-wins: if the second overlapping candidate scores higher, the better peak is lost. Hold the render for the settle window and keep the higher-scoring of an overlapping pair
+- [x] Dedupe keeps the higher-scoring of an overlapping pair while the first is still inside its settle delay (src/dedupe.mjs, markCut); once a clip is cut it is final. Untested live: watch a run for a 'replaces' log line
+- [ ] A superseded candidate still appears in `run.fires` (and so in precision scoring) though it never renders; drop or flag it
 - [ ] Track precision over time: persist accepted/rejected decisions so threshold changes can be measured rather than guessed
 - [ ] Auto-calibrate `reactionLagMs` per channel by correlating chat spikes against audio-energy spikes in the buffer
 - [x] Raid detection — a raid converges hard and is not a clippable moment (USERNOTICE `msg-id=raid` mutes the model detector 90s in watch.mjs; the heuristic `SpikeDetector` path is not wired yet)
@@ -38,7 +39,7 @@ Tick items off, and add new ones as they surface.
 ## Platform
 - [ ] Migrate chat from undocumented `justinfan` IRC to EventSub `channel.chat.message`
 - [ ] Config file for per-channel layout and thresholds, replacing hardcoded maps
-- [ ] CI: run the test suite on push
+- [x] CI: run the test suite on push (.github/workflows/test.yml)
 - [ ] Review dashboard for detected moments
 
 ## Found on first contact with real data (25 Nov)
