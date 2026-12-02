@@ -55,3 +55,44 @@ test('works for out-of-order arrival', () => {
   d.offer(clip(T + 10_000));
   assert.equal(d.offer(clip(T)).keep, false);
 });
+
+const scored = (peakAt, score) => ({ ...clip(peakAt), score });
+
+test('a higher-scoring overlapping peak supersedes a pending clip', () => {
+  const d = new ClipDeduper();
+  const first = d.offer(scored(T, 40));
+  assert.equal(first.keep, true);
+  const r = d.offer(scored(T + 8_000, 70));
+  assert.equal(r.keep, true);
+  assert.equal(r.supersedes.id, `c_${T}`);
+  assert.equal(r.supersedes.superseded, true);
+  assert.equal(d.dropped, 1);
+});
+
+test('a lower or equal score is dropped, not swapped in', () => {
+  const d = new ClipDeduper();
+  d.offer(scored(T, 60));
+  assert.equal(d.offer(scored(T + 8_000, 40)).keep, false);
+  assert.equal(d.offer(scored(T + 8_000, 60)).keep, false);
+});
+
+test('a clip already cut cannot be superseded', () => {
+  const d = new ClipDeduper();
+  d.offer({ ...scored(T, 40), id: 'a' });
+  d.markCut('a');
+  assert.equal(d.offer(scored(T + 8_000, 90)).keep, false);
+});
+
+test('a third peak is compared against the winner, not the replaced clip', () => {
+  const d = new ClipDeduper();
+  d.offer(scored(T, 40));
+  d.offer(scored(T + 5_000, 70));
+  assert.equal(d.offer(scored(T + 10_000, 55)).keep, false);
+});
+
+test('candidates without a score keep first-wins behaviour', () => {
+  const d = new ClipDeduper();
+  d.offer(clip(T));
+  // first had no score, so `99 > undefined` is false and the later one drops.
+  assert.equal(d.offer(scored(T + 8_000, 99)).keep, false);
+});

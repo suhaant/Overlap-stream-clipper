@@ -14,6 +14,16 @@
  * viewer experiences: two windows that share 20 of 30 seconds are one clip no
  * matter where either peak fell. It lives in front of both detectors, in
  * watch.mjs, so it holds for either path and for whatever fires next.
+ *
+ * First-wins threw away the better peak whenever the weaker one fired first,
+ * and the weaker one often does: the detector commits as soon as its settle
+ * window closes, and a bigger second laugh can land seconds later. So a kept
+ * clip stays "pending" until the caller says it has been cut (markCut). A
+ * higher-scoring overlapping candidate arriving while the first is still
+ * pending supersedes it: the caller holds the render for the settle delay and
+ * skips any clip whose entry is flagged `superseded`. Once a clip is cut it
+ * is on disk and in the review queue, so it can no longer be replaced and the
+ * later candidate is dropped as before.
  */
 
 export const DEDUPE = {
@@ -34,24 +44,46 @@ export class ClipDeduper {
   }
 
   /**
-   * @param cand anything with clipStartAt / clipEndAt (ms)
-   * @returns {{keep: boolean, duplicateOf?: object, overlapFrac?: number}}
+   * @param cand clipStartAt / clipEndAt (ms), plus an optional numeric
+   *   `score`; without one a candidate can never supersede, which is the old
+   *   first-wins behaviour.
+   * @returns {{keep: boolean, entry?: object, duplicateOf?: object,
+   *   overlapFrac?: number, supersedes?: object}} `supersedes` is the pending entry this candidate
+   *   replaced; its `superseded` flag is now true.
    */
   offer(cand) {
     const { clipStartAt: a0, clipEndAt: a1 } = cand;
     const horizon = a1 - this.keepMs;
     this.kept = this.kept.filter(k => k.clipEndAt >= horizon);
 
+    // Replaced entries leave the list at once: the winner covers the same
+    // footage, and a third candidate should be compared against the winner.
+    let supersedes = null;
     for (const k of this.kept) {
       const shared = Math.min(a1, k.clipEndAt) - Math.max(a0, k.clipStartAt);
       if (shared <= 0) continue;
       const overlapFrac = shared / Math.min(a1 - a0, k.clipEndAt - k.clipStartAt);
-      if (overlapFrac > this.maxOverlapFrac) {
-        this.dropped++;
-        return { keep: false, duplicateOf: k, overlapFrac };
-      }
+      if (overlapFrac <= this.maxOverlapFrac) continue;
+      // Strictly greater: a tie keeps the earlier clip, so equal scores cannot
+      // flip-flop and the render that is already waiting is not wasted.
+      if (!k.cut && cand.score > k.score) { supersedes = k; continue; }
+      this.dropped++;
+      return { keep: false, duplicateOf: k, overlapFrac };
     }
-    this.kept.push({ id: cand.id, clipStartAt: a0, clipEndAt: a1 });
-    return { keep: true };
+    if (supersedes) {
+      supersedes.superseded = true;
+      this.kept = this.kept.filter(k => k !== supersedes);
+      this.dropped++;
+    }
+    const entry = { id: cand.id, clipStartAt: a0, clipEndAt: a1, score: cand.score, cut: false, superseded: false };
+    this.kept.push(entry);
+    // `entry` is the caller's handle: its render timer checks entry.superseded.
+    return supersedes ? { keep: true, entry, supersedes } : { keep: true, entry };
+  }
+
+  /** The clip with this id is on disk; it can no longer be replaced. */
+  markCut(id) {
+    const k = this.kept.find(e => e.id === id);
+    if (k) k.cut = true;
   }
 }

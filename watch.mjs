@@ -185,14 +185,19 @@ for (const ch of channels) {
   const dedupe = new ClipDeduper();
 
   const onMoment = (spike, window, headline, source) => {
-    const dup = dedupe.offer(spike);
+    const cls = classify(window);
+    const sc = USE_MODEL ? Math.round(spike.modelScore * 100) : score(spike, cls);
+    // Scored before the dedupe so a bigger second peak can replace a weaker
+    // first one that is still waiting out its settle delay.
+    const dup = dedupe.offer({ ...spike, score: sc });
     if (!dup.keep) {
       console.log(`\n[${ch}] – duplicate of ${dup.duplicateOf.id} ` +
         `(${Math.round(dup.overlapFrac * 100)}% of the footage shared), not cut`);
       return;
     }
-    const cls = classify(window);
-    const sc = USE_MODEL ? Math.round(spike.modelScore * 100) : score(spike, cls);
+    if (dup.supersedes) {
+      console.log(`\n[${ch}] – replaces ${dup.supersedes.id}: the later peak scores higher`);
+    }
     const lines = chatHighlights(window);
     run.fires.push({
       source, peakAt: spike.peakAt, rel: rel(spike.peakAt), kind: cls.kind,
@@ -207,6 +212,11 @@ for (const ch of channels) {
     console.log(`[${ch}]   chat: ${lines.join(' | ')}`);
 
     setTimeout(async () => {
+      if (dup.entry.superseded) {
+        console.log(`[${ch}]   ${spike.id} superseded by a higher-scoring peak, not cut`);
+        return;
+      }
+      dedupe.markCut(spike.id);
       const raw = `clips/.raw-${spike.id}.ts`;
       let ex;
       try {
