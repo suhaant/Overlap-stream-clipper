@@ -16,7 +16,7 @@ Tick items off, and add new ones as they surface.
 
 ## Detection quality
 - [x] Dedupe keeps the higher-scoring of an overlapping pair while the first is still inside its settle delay (src/dedupe.mjs, markCut); once a clip is cut it is final. Untested live: watch a run for a 'replaces' log line
-- [ ] A superseded candidate still appears in `run.fires` (and so in precision scoring) though it never renders; drop or flag it
+- [x] A superseded candidate is flagged `superseded` in `run.fires` and skipped by check-fires (renderedFires, src/dedupe.mjs). Untested live
 - [ ] Track precision over time: persist accepted/rejected decisions so threshold changes can be measured rather than guessed
 - [ ] Auto-calibrate `reactionLagMs` per channel by correlating chat spikes against audio-energy spikes in the buffer
 - [x] Raid detection — a raid converges hard and is not a clippable moment (USERNOTICE `msg-id=raid` mutes the model detector 90s in watch.mjs; the heuristic `SpikeDetector` path is not wired yet)

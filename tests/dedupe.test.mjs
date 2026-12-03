@@ -96,3 +96,21 @@ test('candidates without a score keep first-wins behaviour', () => {
   // first had no score, so `99 > undefined` is false and the later one drops.
   assert.equal(d.offer(scored(T + 8_000, 99)).keep, false);
 });
+
+test('renderedFires drops superseded fires and keeps everything else', async () => {
+  const { renderedFires } = await import('../src/dedupe.mjs');
+  const fires = [{ id: 1, superseded: true }, { id: 2 }, { id: 3, superseded: false }];
+  assert.deepEqual(renderedFires(fires).map(f => f.id), [2, 3]);
+});
+
+test('a replaced pending clip can be flagged through its entry handle', () => {
+  // The contract watch.mjs relies on: the entry returned for the first offer is
+  // the same object as `supersedes` on the replacing one.
+  const d = new ClipDeduper();
+  const first = d.offer({ ...clip(T, 'a'), score: 50 });
+  first.entry.fire = { id: 'a' };
+  const second = d.offer({ ...clip(T + 6000, 'b'), score: 80 });
+  assert.equal(second.supersedes, first.entry);
+  second.supersedes.fire.superseded = true;
+  assert.equal(first.entry.fire.superseded, true);
+});

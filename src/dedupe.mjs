@@ -87,3 +87,19 @@ export class ClipDeduper {
     if (k) k.cut = true;
   }
 }
+
+/**
+ * The fires that became clips, for scoring.
+ *
+ * watch.mjs records a fire the moment it is detected, but a candidate that is
+ * later replaced by a higher-scoring overlapping peak is never rendered. Left
+ * in the export it would be scored as a separate fire: it lands within
+ * tolerance of the same real moment as its replacement, so a hit would be
+ * counted twice, or a miss once more, and fires/hour would be inflated by
+ * exactly the double-detections the deduper exists to remove. It stays in the
+ * file, flagged, because what the detector committed to is evidence; it just
+ * must not be a denominator.
+ */
+export function renderedFires(fires) {
+  return fires.filter(f => !f.superseded);
+}

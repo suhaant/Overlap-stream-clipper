@@ -21,6 +21,7 @@ import { loadEnv } from '../src/env.mjs';
 loadEnv();
 import { readFileSync } from 'node:fs';
 import { resolveChannels, getClips, getVideos } from '../src/twitch-endpoints.mjs';
+import { renderedFires } from '../src/dedupe.mjs';
 import { locateClip, clusterPresses } from '../src/align.mjs';
 
 /** A fire counts as a hit if a press event lands within this of its peak. */
@@ -87,7 +88,7 @@ if (unplaced) {
 }
 
 const bySource = new Map();
-for (const f of run.fires) {
+for (const f of renderedFires(run.fires)) {
   if (!bySource.has(f.source)) bySource.set(f.source, []);
   bySource.get(f.source).push(f);
 }

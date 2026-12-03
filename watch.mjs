@@ -197,9 +197,11 @@ for (const ch of channels) {
     }
     if (dup.supersedes) {
       console.log(`\n[${ch}] – replaces ${dup.supersedes.id}: the later peak scores higher`);
+      // Flag, don't delete: check-fires drops flagged fires from precision.
+      if (dup.supersedes.fire) dup.supersedes.fire.superseded = true;
     }
     const lines = chatHighlights(window);
-    run.fires.push({
+    const fire = {
       source, peakAt: spike.peakAt, rel: rel(spike.peakAt), kind: cls.kind,
       chatters: new Set(window.map(m => m.user)).size,
       detail: headline, lines,
@@ -207,7 +209,9 @@ for (const ch of channels) {
       // labelled good or bad later is worth nothing without it.
       row: window.length ? buildRow(window, spike.peakAt) : null,
       decisionLagMs: spike.decisionLagMs ?? null,
-    });
+    };
+    run.fires.push(fire);
+    dup.entry.fire = fire;
     console.log(`\n[${ch}] ● MOMENT ${cls.kind} ${sc}/100 · ${headline}`);
     console.log(`[${ch}]   chat: ${lines.join(' | ')}`);
 
