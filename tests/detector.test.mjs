@@ -153,3 +153,57 @@ test('shape gate separates reaction from conversation', () => {
   assert.ok(c.shape < 0.30, `conversation scored too high: ${c.shape}`);
   assert.ok(r.shape - c.shape > 0.3, 'gate does not separate the two');
 });
+
+test('a raid mutes the heuristic detector: the same crowd fires without it, not with it', () => {
+  const start = 1_700_000_000_000;
+  const eventAt = start + 200000;
+  const msgs = [
+    ...steadyChat({ startT: start, durationMs: 300000 }),
+    ...massReaction({ atT: eventAt }),
+  ];
+  // Control: unmuted, this crowd fires (see the genuine-reaction test). Without
+  // the control the muted assertion would pass on a detector that never fires.
+  assert.strictEqual(run(msgs).fired.length, 1);
+
+  const det = new SpikeDetector();
+  const fired = [];
+  det.on('spike', s => fired.push(s));
+  msgs.sort((a, b) => a.t - b.t);
+  det.startedAt = msgs[0].t;
+  det.suppressUntil(eventAt + 90_000);
+  let i = 0;
+  for (let now = msgs[0].t; now <= msgs[msgs.length - 1].t; now += det.cfg.tickMs) {
+    while (i < msgs.length && msgs[i].t <= now) det.ingest(msgs[i++]);
+    det.tick(now);
+  }
+  assert.strictEqual(fired.length, 0, 'raid crowd must not produce a clip');
+});
+
+test('a raid landing mid-spike drops the open spike instead of committing it', () => {
+  const start = 1_700_000_000_000;
+  const eventAt = start + 200000;
+  const msgs = [
+    ...steadyChat({ startT: start, durationMs: 300000 }),
+    ...massReaction({ atT: eventAt }),
+  ].sort((a, b) => a.t - b.t);
+  const det = new SpikeDetector();
+  const fired = [];
+  det.on('spike', s => fired.push(s));
+  det.startedAt = start;
+  let i = 0, sawOpen = false;
+  for (let now = start; now <= start + 300000; now += det.cfg.tickMs) {
+    while (i < msgs.length && msgs[i].t <= now) det.ingest(msgs[i++]);
+    det.tick(now);
+    // Raid lands on the tick the reaction's spike opens, i.e. mid-spike.
+    if (det.open && now >= eventAt && !sawOpen) { sawOpen = true; det.suppressUntil(now + 60_000); }
+  }
+  assert.ok(sawOpen, 'fixture never opened a spike, so the test proved nothing');
+  assert.strictEqual(fired.length, 0);
+});
+
+test('suppression only ever extends on the heuristic detector too', () => {
+  const det = new SpikeDetector();
+  det.suppressUntil(5000);
+  det.suppressUntil(2000);
+  assert.strictEqual(det.quietUntil, 5000);
+});

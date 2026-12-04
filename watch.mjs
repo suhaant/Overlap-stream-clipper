@@ -345,6 +345,12 @@ for (const ch of channels) {
   } else {
     const det = new SpikeDetector().start();
     chat.on('message', (m) => det.ingest(m));
+    // The heuristic path used to hear raids not at all: only the model path
+    // was muted, so `--heuristic` runs would clip the raid crowd's paste.
+    chat.on('raid', (r) => {
+      det.suppressUntil(r.t + RAID_QUIET_MS);
+      console.log(`[${ch}] raid from ${r.login ?? '?'} (${r.viewers ?? '?'} viewers) - muting detection ${RAID_QUIET_MS / 1000}s`);
+    });
     det.on('spike:rejected', (s) =>
       console.log(`[${ch}] – rejected (shape ${s.shape.shape}, conversation not reaction)`));
     det.on('spike', (spike) => onMoment(spike, spike.window,

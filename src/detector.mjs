@@ -64,6 +64,7 @@ export class SpikeDetector extends EventEmitter {
     this.events = [];
     this.open = null;
     this.lastFiredAt = 0;
+    this.quietUntil = -Infinity;
     this.startedAt = null;
     this.clock = () => Date.now();
     this.stats = { messages: 0, considered: 0, accepted: 0, rejected: 0 };
@@ -76,6 +77,25 @@ export class SpikeDetector extends EventEmitter {
   }
 
   stop() { clearInterval(this.timer); }
+
+  /**
+   * Go deaf until `t`, and drop any spike still being followed.
+   *
+   * Same job as OnlineDetector.suppressUntil, for the same reason: a raid
+   * sends hundreds of people who paste one message in unison, which is perfect
+   * convergence with no moment behind it, and nothing in the text separates it
+   * from a real reaction. Dropping the open spike matters as much as refusing
+   * new ones -- a raid landing mid-spike would otherwise stretch the spike to
+   * the raid's peak and cut a clip of the raid. Only extends, never shortens.
+   *
+   * The raid's messages stay in the event buffer and so sit in the baseline
+   * for the next four minutes. That inflates sigma and makes the detector a
+   * little harder to fire afterwards, which is the safe direction to be wrong.
+   */
+  suppressUntil(t) {
+    this.quietUntil = Math.max(this.quietUntil, t);
+    this.open = null;
+  }
 
   ingest(msg) {
     if (this.startedAt === null) this.startedAt = msg.t;
@@ -134,6 +154,7 @@ export class SpikeDetector extends EventEmitter {
   tick(now) {
     const c = this.cfg;
     if (this.startedAt === null || now - this.startedAt < c.warmupMs) return;
+    if (now < this.quietUntil) { this.open = null; return; }
 
     const base = this.#baseline(now);
     if (!base) return;
