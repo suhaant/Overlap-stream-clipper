@@ -14,7 +14,7 @@
 import { loadEnv } from '../src/env.mjs';
 import { readFileSync, existsSync, writeFileSync, appendFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { readRange, recordedChannels, recordedSpan } from '../src/chatlog.mjs';
+import { readRange, recordedChannels, recordedSpan, gapAudits } from '../src/chatlog.mjs';
 import { locateClip, clusterPresses, matchEvent } from '../src/align.mjs';
 import { getVideoById } from '../src/twitch-endpoints.mjs';
 import { buildRow, SCALES as DEFAULT_SCALES, MIN_MESSAGES as DEFAULT_MIN_MESSAGES } from '../src/windowrow.mjs';
@@ -138,7 +138,7 @@ let totalRows = 0, totalPos = 0, totalEvents = 0, skippedGap = 0, skippedOffline
 
     // Windows overlapping a disconnect are dropped: we were not listening, so
     // quiet there means nothing and a label inside it has no features behind it.
-    const gapTimes = audits.filter(a => a._ !== 'open').map(a => a.t);
+    const gapTimes = gapAudits(audits).map(a => a.t);
 
     // Broadcast intervals for this channel, or null to leave it ungated.
     const live = liveWindows[ch]?.length ? liveWindows[ch] : null;

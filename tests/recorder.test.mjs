@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ChatRecorder, hourKey, datasetSalt } from '../src/recorder.mjs';
+import { TwitchChat } from '../src/chat.mjs';
+import { readRange, gapAudits, raidAudits } from '../src/chatlog.mjs';
 
 const scratch = () => mkdtempSync(join(tmpdir(), 'rec-'));
 
@@ -105,4 +107,34 @@ test('audit records are written into the data stream', async () => {
   const rec = JSON.parse(readFileSync(join(dir, 'testchan', '20261122-14.jsonl'), 'utf8').trim());
   assert.equal(rec._, 'reconnecting');
   assert.equal(rec.delay, 2000);
+});
+
+test('a raid notice is recorded, stamped on Twitch\'s clock, and is not a gap', async () => {
+  const dir = scratch();
+  const realConnect = TwitchChat.prototype.connect;
+  TwitchChat.prototype.connect = function () {};   // no network in tests
+  try {
+    const r = new ChatRecorder('testchan', { dir, flushMs: 3_600_000 });
+    r.start();
+    // An hour the wall clock is not in: the record must follow the raid's own
+    // timestamp or it lands in the wrong file and the window is mislabelled.
+    const t = Date.UTC(2026, 10, 22, 14, 30, 0);
+    r.chat.emit('raid', { t, login: 'someraider', viewers: 312 });
+    r.flush();
+    r.chat.close?.();
+    clearInterval(r.timer);
+    await new Promise(res => setTimeout(res, 50));
+
+    const { audits } = readRange(dir, 'testchan', t - 1000, t + 1000);
+    const raids = raidAudits(audits);
+    assert.equal(raids.length, 1);
+    assert.equal(raids[0].t, t);
+    assert.equal(raids[0].viewers, 312);
+    assert.equal(r.stats.raids, 1);
+    // The dataset builder drops windows near a gap; a raid is exactly the hard
+    // negative worth keeping, so it must not count as one.
+    assert.equal(gapAudits(audits).length, 0);
+  } finally {
+    TwitchChat.prototype.connect = realConnect;
+  }
 });

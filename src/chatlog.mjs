@@ -68,6 +68,18 @@ export function readRange(dir, channel, startMs, endMs) {
   return { messages, audits, missingHours };
 }
 
+/**
+ * Audit records that mean we were not listening. A `raid` is an event in the
+ * stream, not a hole in our record, and `open` is us recovering from one.
+ * Treating every non-open audit as a gap would drop every window near a raid
+ * from the dataset, which are exactly the hard negatives worth keeping.
+ */
+const NON_GAP = new Set(['open', 'raid']);
+export const gapAudits = (audits) => audits.filter(a => !NON_GAP.has(a._));
+
+/** Raid notices from a range, for labelling windows as raid-driven. */
+export const raidAudits = (audits) => audits.filter(a => a._ === 'raid');
+
 /** Did we lose the connection anywhere in this range? */
 export function hasGap(audits) {
   return audits.some(a => a._ === 'reconnecting' || a._ === 'error' || a._ === 'close');

@@ -65,7 +65,7 @@ export class ChatRecorder extends EventEmitter {
     this.buffer = [];
     this.stream = null;
     this.currentHour = null;
-    this.stats = { messages: 0, bytes: 0, flushes: 0, reconnects: 0, stales: 0, startedAt: null, lastMessageAt: null };
+    this.stats = { messages: 0, bytes: 0, flushes: 0, reconnects: 0, stales: 0, raids: 0, startedAt: null, lastMessageAt: null };
   }
 
   start() {
@@ -93,6 +93,15 @@ export class ChatRecorder extends EventEmitter {
       this.emit('stale', silentMs);
     });
 
+    // Raids are recorded so the training set can label them. Recorded chat had
+    // no USERNOTICE lines, so every raid window in the data was indistinguishable
+    // from a real reaction and the 90s mute in watch.mjs could not be measured.
+    // The raider is a public streamer, not a viewer, so the login is kept.
+    this.chat.on('raid', (r) => {
+      this.stats.raids++;
+      this.#audit('raid', { t: r.t, login: r.login, viewers: r.viewers });
+    });
+
     this.chat.on('message', (m) => {
       this.stats.messages++;
       this.stats.lastMessageAt = m.t;
@@ -113,6 +122,8 @@ export class ChatRecorder extends EventEmitter {
   }
 
   #audit(type, extra = {}) {
+    // `extra` may carry its own `t` (a raid is stamped on Twitch's clock) and
+    // must win over ours, or the record lands in the wrong hour file.
     this.buffer.push({ t: Date.now(), _: type, ...extra });
     this.emit('audit', { type, ...extra });
   }
