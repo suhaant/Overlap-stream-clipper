@@ -20,8 +20,10 @@ Tick items off, and add new ones as they surface.
 - [ ] Track precision over time: persist accepted/rejected decisions so threshold changes can be measured rather than guessed
 - [ ] Auto-calibrate `reactionLagMs` per channel by correlating chat spikes against audio-energy spikes in the buffer
 - [x] Raid detection — a raid converges hard and is not a clippable moment (USERNOTICE `msg-id=raid` mutes the model detector 90s in watch.mjs; the heuristic `SpikeDetector` path is not wired yet)
-- [ ] Raid mute window (90s) is a guess: record a real raid, measure how long the unison paste lasts, and set it from data. Also wire `suppressUntil` into `SpikeDetector`
-- [ ] Raids are only seen on the live socket; recorded chat (`data/`) has no USERNOTICE lines, so raid windows in the training set are unlabelled. Have record.mjs log raid events
+- [x] `suppressUntil` is now wired into `SpikeDetector` and the `--heuristic` path of watch.mjs (tested, drops an open spike too)
+- [ ] Raid mute window (90s) is a guess: record a real raid, measure how long the unison paste lasts, and set it from data. record.mjs now logs raids, so this needs only a few days of recording and a script that measures post-raid convergence from `raidAudits`
+- [x] Recorder logs raid events as `_: 'raid'` audit records (src/recorder.mjs). Only data recorded from now on has them; add a `raidNear` feature/label to build-dataset once some exist
+- [ ] Live `SpikeDetector` shows `open` at the 60s warmup edge on steady synthetic chat (shape gate then rejects it); check whether the baseline is trusted too early
 - [ ] Giveaway/keyword-spam detection: "ps5", "XBOX", "Hi Lacy" convergence is entry spam, not reaction
 
 ## Output quality

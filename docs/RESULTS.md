@@ -151,8 +151,10 @@ Clip from the chat peak and you land on the laughter and miss the joke.
 **Raids are muted, not measured.** A raid sends hundreds of new viewers who paste
 one message in unison, which is perfect convergence with no moment behind it.
 The chat client now reads Twitch's raid notice and the live detector goes
-deaf for 90s. That window is a guess; no raid has been recorded yet, so the
-effect on precision is unmeasured.
+deaf for 90s, on both the model and the heuristic detector. That window is a
+guess. The recorder now logs raid notices, so the unison-paste duration can be
+measured once a few raids have been captured; until then the effect on
+precision is unmeasured.
 
 ---
 
@@ -231,7 +233,7 @@ measured across all ticks it is ~4,500.
 ## Reproducing
 
 ```bash
-npm test                 # 144 tests
+npm test                 # 155 tests
 npm run build-dataset    # chat + labels -> feature rows
 npm run evaluate         # the table above
 npm run train            # fit and calibrate the live detector
