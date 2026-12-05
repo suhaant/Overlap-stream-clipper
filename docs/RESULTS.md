@@ -249,6 +249,26 @@ npm run ml-regress       # predict how many people will press clip (R2, MAE, MAP
 npm run check-fires <export> # score a live run against the clip button
 ```
 
+Two capture processes run continuously and are the only things here that
+cannot be re-run later:
+
+```bash
+npm run record-all       # chat for every channel in channels.json
+npm run record-video     # one 360p frame every 5s, for the vision measurement
+```
+
+`record-video` exists because the second modality is the only measured way
+past the chat ceiling, and labelled video is perishable: Twitch deletes past
+broadcasts after 7 days, 14 for affiliates and partners, and 121 of the 125
+VODs this dataset references are from November. Chat was recoverable because
+something was running; video is only available while the stream is live.
+
+One caveat before those frames are training data: a filename is when the frame
+was written, not when it was broadcast, and a live HLS reader sits several
+segments behind the edge. That offset has to be measured the way
+`reactionLagMs` was, because matching frames to chat as if the clocks agreed
+would misalign every row in the same direction.
+
 The fire rate each channel is calibrated to is measured, not typed in. Over
 eight recent broadcasts hasanabi supplies 9.0 moments in a median active hour
 and ludwig 9.5, against the 6/hour both used to be given — so the old target
