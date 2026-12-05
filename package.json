@@ -36,7 +36,8 @@
     "ml-diagnose": "node tools/ml-diagnose.mjs",
     "ml-compare": "node tools/ml-compare.mjs",
     "ml-regress": "node tools/ml-regress.mjs",
-    "ml-transfer": "node tools/ml-transfer.mjs"
+    "ml-transfer": "node tools/ml-transfer.mjs",
+    "record-video": "node tools/record-video.mjs"
   },
   "engines": {
     "node": ">=22"

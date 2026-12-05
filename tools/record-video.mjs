@@ -1,0 +1,130 @@
+#!/usr/bin/env node
+/**
+ * Capture low-rate video frames for the channels being recorded.
+ *
+ * Usage:
+ *   node tools/record-video.mjs
+ *   node tools/record-video.mjs --only hasanabi,ludwig --max 2
+ *   node tools/record-video.mjs --every 10 --height 288 --retain-days 3
+ *
+ * WHY THIS EXISTS. Five experiments agreed that chat-only detection is
+ * information-limited: more data, a tree model, ten-minute context and
+ * on-channel adaptation are each worth under +0.003 average precision. A
+ * second modality is the only untried lever, and testing it needs labelled
+ * video.
+ *
+ * WHY NOW. Twitch deletes past broadcasts after 7 days, 14 for affiliates and
+ * partners. 121 of the 125 VODs the labelled dataset references are from
+ * November, so that footage cannot be fetched any more. Unlike chat, which was
+ * recoverable because the recorder was running, video is only available while
+ * the stream is live. Every day this does not run is a day of training data
+ * that no later work can recover.
+ *
+ * This is a SEPARATE PROCESS from tools/record-all.mjs on purpose. The chat
+ * recorder is the one thing that must not stop, and new code should not be
+ * able to take it down.
+ */
+
+import { readFileSync, existsSync } from 'node:fs';
+import { statfsSync } from 'node:fs';
+import { loadEnv } from '../src/env.mjs';
+import { FRAMES, FrameFleet } from '../src/frames.mjs';
+
+loadEnv();
+
+const args = process.argv.slice(2);
+const flag = (name, fallback) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
+};
+
+const CHANNELS = flag('channels', 'channels.json');
+const DIR = flag('dir', 'data/frames');
+const only = flag('only');
+const MAX = Number(flag('max', 8));
+const EVERY = Number(flag('every', FRAMES.everySec));
+const HEIGHT = Number(flag('height', FRAMES.height));
+const RETAIN = Number(flag('retain-days', FRAMES.retainDays));
+const HEARTBEAT_MS = Number(flag('heartbeat', 60_000));
+
+function channelList() {
+  if (only) return only.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  if (!existsSync(CHANNELS)) {
+    console.error(`${CHANNELS} not found. Run: node tools/discover-channels.mjs --game "Grand Theft Auto VI"`);
+    process.exit(1);
+  }
+  const cfg = JSON.parse(readFileSync(CHANNELS, 'utf8'));
+  return (cfg.channels ?? []).filter(c => c.record !== false).map(c => c.login);
+}
+
+const logins = channelList();
+if (!logins.length) { console.error('no channels to sample'); process.exit(1); }
+
+const freeGb = () => {
+  try { const s = statfsSync('.'); return (s.bsize * s.bavail) / 1e9; } catch { return NaN; }
+};
+
+/**
+ * One 360p frame is ~12 KB, so one channel-hour at one frame per 5 s is ~9 MB.
+ * Printed up front because the whole design rests on that arithmetic, and if
+ * the flags change it the operator should see the new number, not the old claim.
+ */
+const perChannelHourMb = (12 / 1024) * (3600 / EVERY);
+console.log(
+  `sampling up to ${MAX} of ${logins.length} channels into ${DIR}/\n` +
+  `  1 frame / ${EVERY}s at ${HEIGHT}p, keeping ${RETAIN} days\n` +
+  `  ~${perChannelHourMb.toFixed(0)} MB per channel-hour, ` +
+  `~${(perChannelHourMb * MAX * 12 / 1000).toFixed(1)} GB/day at ${MAX} channels x 12h\n` +
+  `  ${freeGb().toFixed(0)} GB free, stopping at ${(FRAMES.diskFloorBytes / 1e9).toFixed(0)} GB`,
+);
+
+const fleet = new FrameFleet(logins, {
+  dir: DIR, maxConcurrent: MAX, everySec: EVERY, height: HEIGHT, retainDays: RETAIN,
+});
+
+fleet.onChannelStart = ({ channel }) => console.log(`[${channel}] sampling`);
+fleet.onChannelSkip = ({ channel, reason }) => console.log(`[${channel}] not live (${reason})`);
+fleet.onChannelEnd = ({ channel, offline, gaveUp }) => console.log(
+  `[${channel}] stopped${offline ? ' (stream ended)' : ''}${gaveUp && !offline ? ` -- ${gaveUp}` : ''}`);
+fleet.onRestart = ({ channel, attempt, expired }) => console.log(
+  `[${channel}] restarted (attempt ${attempt}${expired ? ', expired token' : ''})`);
+// Worth its own line: this is the capture noticing it had stopped capturing,
+// which is the only warning the 2026-11-29 chat outage would have given.
+fleet.onStall = ({ channel, sinceMs }) => console.log(
+  `[${channel}] no frame for ${Math.round(sinceMs / 1000)}s, forcing a restart`);
+
+fleet.start();
+
+function heartbeat() {
+  const t = fleet.totals();
+  /**
+   * When nothing is being captured, say for how long.
+   *
+   * "0/8 sampling" is a normal line at 4am and was also the line the chat
+   * recorder printed once a minute for seven hours while every socket was
+   * dead. The two are indistinguishable until the silence is quantified.
+   */
+  const silence = t.active || !t.newestFrameAt
+    ? ''
+    : `, nothing for ${Math.round((Date.now() - t.newestFrameAt) / 60_000)}m`;
+  console.log(
+    `[${new Date().toISOString()}] ${t.active}/${MAX} sampling, ` +
+    `${t.frames.toLocaleString()} frames in the last 2 days, ` +
+    `${freeGb().toFixed(0)} GB free` +
+    (t.stalls ? `, ${t.stalls} stalls` : '') +
+    (t.restarts ? `, ${t.restarts} restarts` : '') +
+    silence,
+  );
+}
+
+const beat = setInterval(heartbeat, HEARTBEAT_MS);
+
+function shutdown() {
+  clearInterval(beat);
+  const { stopped } = fleet.stop();
+  console.log(`\nstopped ${stopped} samplers`);
+  process.exit(0);
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
