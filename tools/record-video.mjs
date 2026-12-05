@@ -84,6 +84,15 @@ const fleet = new FrameFleet(logins, {
 
 fleet.onChannelStart = ({ channel }) => console.log(`[${channel}] sampling`);
 fleet.onChannelSkip = ({ channel, reason }) => console.log(`[${channel}] not live (${reason})`);
+/**
+ * A fault is not a quiet night and must not read like one.
+ *
+ * A broken yt-dlp, an auth problem or a dead network makes every channel fail
+ * to resolve. Logged as "not live" that is indistinguishable from 4am, and the
+ * capture would sit idle for a week behind a reassuring log -- the same shape
+ * as the chat outage that printed "0/25 active" once a minute for seven hours.
+ */
+fleet.onChannelFault = ({ channel, reason }) => console.error(`[${channel}] CANNOT CAPTURE: ${reason}`);
 fleet.onChannelEnd = ({ channel, offline, gaveUp }) => console.log(
   `[${channel}] stopped${offline ? ' (stream ended)' : ''}${gaveUp && !offline ? ` -- ${gaveUp}` : ''}`);
 fleet.onRestart = ({ channel, attempt, expired }) => console.log(

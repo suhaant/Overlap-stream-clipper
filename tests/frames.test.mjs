@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync } from '
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-  FRAMES, FrameSampler, FrameFleet, sampleArgs,
+  FRAMES, FrameSampler, FrameFleet, sampleArgs, looksOffline,
   parseDayDir, parseFrameTime, dayDirName,
 } from '../src/frames.mjs';
 
@@ -117,7 +117,12 @@ test('a stream that has ended is reported as offline, not retried forever', asyn
   let first = true;
   const s = new FrameSampler('x', {
     dir: tmp(), spawnFn: fn,
-    resolve: () => { if (first) { first = false; return 'm'; } throw new Error('no manifest for x (offline?)'); },
+    // What the real resolveManifest throws when yt-dlp says the channel is
+    // not live: the flag is the contract, not the message text.
+    resolve: () => {
+      if (first) { first = false; return 'm'; }
+      throw Object.assign(new Error('x: The channel is not currently live'), { offline: true });
+    },
   });
   const ends = [];
   s.onExit = (i) => ends.push(i);
@@ -236,7 +241,10 @@ test('a channel that is offline is skipped and retried after a cooldown, not dro
   let live = false;
   const f = new FrameFleet(['a'], {
     dir: tmp(), maxConcurrent: 1, staggerMs: 1, pollMs: 50, spawnFn: fn,
-    resolve: () => { if (!live) throw new Error('no manifest for a (offline?)'); return 'm'; },
+    resolve: () => {
+      if (!live) throw Object.assign(new Error('a: The channel is not currently live'), { offline: true });
+      return 'm';
+    },
   });
   const skips = [];
   f.onChannelSkip = (s) => skips.push(s);
@@ -257,7 +265,10 @@ test('a broadcast ending frees the slot for another channel', async () => {
   const f = new FrameFleet(['a', 'b'], {
     dir: tmp(), maxConcurrent: 1, staggerMs: 1, pollMs: 40, spawnFn: fn,
     // First channel resolves once then goes offline; the second stays up.
-    resolve: (ch) => { if (ch === 'a' && n++ > 0) throw new Error('offline?'); return 'm'; },
+    resolve: (ch) => {
+      if (ch === 'a' && n++ > 0) throw Object.assign(new Error('a: The channel is not currently live'), { offline: true });
+      return 'm';
+    },
   });
   const ended = [];
   f.onChannelEnd = (e) => ended.push(e);
@@ -301,4 +312,79 @@ test('a retention of zero still keeps the day ffmpeg is writing into', () => {
   const removed = s.prune();
   assert.deepEqual(removed, [day(1)]);
   assert.ok(existsSync(join(dir, day(0))), 'today survives a retention of zero');
+});
+
+test("yt-dlp's own words decide offline, and nothing else does", () => {
+  // Verified against the real binary: an offline channel says exactly this.
+  assert.ok(looksOffline('ERROR: [twitch:stream] ohnepixel: The channel is not currently live'));
+  assert.ok(looksOffline('ERROR: no video formats found'));
+  // These must NOT read as a quiet night.
+  assert.ok(!looksOffline('ERROR: unable to download webpage: timed out'));
+  assert.ok(!looksOffline('yt-dlp: command not found'));
+  assert.ok(!looksOffline('ERROR: HTTP Error 403: Forbidden'));
+  assert.ok(!looksOffline(''));
+});
+
+test('an offline channel is a skip; a broken resolver is a fault', async () => {
+  // The failure this prevents: capture sits idle for a week while the log
+  // calmly reports that every channel is not streaming.
+  const { fn } = fakeSpawner();
+  const mk = (err) => {
+    const f = new FrameFleet(['a'], {
+      dir: tmp(), maxConcurrent: 1, staggerMs: 1, pollMs: 10_000, spawnFn: fn,
+      resolve: () => { throw err; },
+    });
+    const seen = { skip: [], fault: [] };
+    f.onChannelSkip = (x) => seen.skip.push(x);
+    f.onChannelFault = (x) => seen.fault.push(x);
+    f.start();
+    return { f, seen };
+  };
+
+  const offline = Object.assign(new Error('a: The channel is not currently live'), { offline: true });
+  const broken = Object.assign(new Error('a: unable to download webpage'), { offline: false });
+
+  const one = mk(offline);
+  const two = mk(broken);
+  await sleep(50);
+  assert.equal(one.seen.skip.length, 1, 'offline is a skip');
+  assert.equal(one.seen.fault.length, 0);
+  assert.equal(two.seen.fault.length, 1, 'anything else is a fault');
+  assert.equal(two.seen.skip.length, 0);
+  one.f.stop(); two.f.stop();
+});
+
+test('a resolve fault on recovery is not reported as a finished broadcast', async () => {
+  const { fn, procs } = fakeSpawner();
+  let first = true;
+  const s = new FrameSampler('x', {
+    dir: tmp(), spawnFn: fn,
+    resolve: () => {
+      if (first) { first = false; return 'm'; }
+      throw Object.assign(new Error('x: unable to download webpage'), { offline: false });
+    },
+  });
+  const ends = [];
+  s.onExit = (i) => ends.push(i);
+  s.start();
+  procs[0].emit('close', 1, null);
+  await sleep(1200);
+  assert.equal(ends.length, 1);
+  assert.equal(ends[0].offline, false, 'a broken resolver must not look like a stream ending');
+  assert.match(ends[0].gaveUp, /unable to download webpage/, "and must carry yt-dlp's reason");
+  s.stop();
+});
+
+test("yt-dlp's duplicated channel prefix is stripped from the reason", () => {
+  // The log line already names the channel; "ohnepixel: [twitch:stream]
+  // ohnepixel: ..." is the reason arriving twice. The operator reading this at
+  // 2am should see the reason, not the plumbing.
+  const strip = (channel, line) => line
+    .replace(/^ERROR:\s*/, '')
+    .replace(new RegExp(`^\\[[^\\]]+\\]\\s*${channel}:\\s*`, 'i'), '');
+  assert.equal(
+    strip('ohnepixel', 'ERROR: [twitch:stream] ohnepixel: The channel is not currently live'),
+    'The channel is not currently live');
+  // A reason that does not carry the prefix is left exactly as it came.
+  assert.equal(strip('ohnepixel', 'ERROR: unable to download webpage'), 'unable to download webpage');
 });

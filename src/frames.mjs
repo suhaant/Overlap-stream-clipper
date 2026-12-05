@@ -94,14 +94,54 @@ export const FRAMES = {
   format: 'worst[height>=360]/worst',
 };
 
-/** Resolve a low-quality live HLS rendition. */
+/**
+ * Is this yt-dlp failure an ended broadcast, or something actually wrong?
+ *
+ * The distinction is the whole point. An offline channel is the ordinary case
+ * and should be quiet; a broken yt-dlp, an auth problem or a network fault
+ * looks identical from the outside and must not be filed under "stream
+ * ended", or the capture sits idle for a week and the log says the reason was
+ * normal. yt-dlp is explicit about this one: "The channel is not currently
+ * live".
+ */
+export function looksOffline(stderr = '') {
+  return /not currently live|channel is offline|no video formats/i.test(stderr);
+}
+
+/**
+ * Resolve a low-quality live HLS rendition.
+ *
+ * Throws an Error carrying `.offline` and yt-dlp's own reason. execFileSync's
+ * message is the entire command line, so the reason -- the only part worth
+ * reading -- sits past the end of any sane truncation; the first version of
+ * this logged "not live (Command failed: yt-dlp -g --no-warnings ..." and cut
+ * off before saying why.
+ */
 export function resolveManifest(channel, { format = FRAMES.format } = {}) {
-  const out = execFileSync('yt-dlp', [
-    '-g', '--no-warnings', '--no-playlist', '-f', format,
-    `https://www.twitch.tv/${channel}`,
-  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 45000 });
+  let out;
+  try {
+    out = execFileSync('yt-dlp', [
+      '-g', '--no-warnings', '--no-playlist', '-f', format,
+      `https://www.twitch.tv/${channel}`,
+    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 45000 });
+  } catch (e) {
+    const stderr = String(e.stderr ?? '');
+    // yt-dlp prefixes its own extractor and channel name, which the caller is
+    // about to print the channel for anyway: "ohnepixel: [twitch:stream]
+    // ohnepixel: The channel is not currently live" reads worse than it needs to.
+    const why = (stderr.trim().split('\n').filter(Boolean).at(-1) ?? e.message)
+      .replace(/^ERROR:\s*/, '')
+      .replace(new RegExp(`^\\[[^\\]]+\\]\\s*${channel}:\\s*`, 'i'), '');
+    const err = new Error(`${channel}: ${why.slice(0, 160)}`);
+    err.offline = looksOffline(stderr);
+    throw err;
+  }
   const urls = out.trim().split('\n').filter(Boolean);
-  if (!urls.length) throw new Error(`no manifest for ${channel} (offline?)`);
+  if (!urls.length) {
+    const err = new Error(`${channel}: yt-dlp returned no URL`);
+    err.offline = true;
+    throw err;
+  }
   // One -f selector can still yield video and audio URLs; the first is video.
   return urls[0];
 }
@@ -256,10 +296,15 @@ export class FrameSampler {
       try {
         this.resolveManifest();
       } catch (e) {
-        // yt-dlp failing means the stream ended. That is the ordinary end of a
-        // broadcast, not a fault, and the fleet will pick the channel up again
-        // when it next goes live.
-        this.onExit?.({ ...info, offline: true, gaveUp: `could not re-resolve: ${String(e.message).slice(0, 100)}` });
+        // An ended broadcast is the ordinary case and the fleet will pick the
+        // channel up again when it next goes live. Anything else is a fault
+        // and has to say so: filing a broken resolver under "stream ended"
+        // would leave the capture idle with a reassuring log.
+        this.onExit?.({
+          ...info,
+          offline: e.offline === true,
+          gaveUp: `could not re-resolve: ${String(e.message).slice(0, 140)}`,
+        });
         return;
       }
       this.exited = null;
@@ -457,9 +502,13 @@ export class FrameFleet {
           this.active.set(channel, s);
           this.onChannelStart?.({ channel });
         } catch (e) {
-          // Offline, or yt-dlp is unhappy. Either way, try again next poll.
+          // Both get a cooldown and a retry, but they are not the same event:
+          // one is a channel that is not streaming, the other is capture that
+          // cannot work. Reporting them down one channel is how a fault hides.
           this.cooldown.set(channel, this.now() + this.pollMs);
-          this.onChannelSkip?.({ channel, reason: String(e.message).slice(0, 120) });
+          const reason = String(e.message).slice(0, 160);
+          if (e.offline === true) this.onChannelSkip?.({ channel, reason });
+          else this.onChannelFault?.({ channel, reason });
         }
       }, delay);
       t.unref?.();
