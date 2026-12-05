@@ -233,7 +233,7 @@ measured across all ticks it is ~4,500.
 ## Reproducing
 
 ```bash
-npm test                 # 155 tests
+npm test                 # COUNT-PENDING tests
 npm run build-dataset    # chat + labels -> feature rows
 npm run evaluate         # the table above
 npm run train            # fit and calibrate the live detector
@@ -241,6 +241,12 @@ npm run measure-latency  # the timing numbers
 npm run ceiling          # fire budget against real moment supply
 npm run supply <chans>   # moments/hour each channel actually supplies
 npm run calibrator-modes # what the live calibrator should hold steady
+npm run recall-by-strength # does recall fall on moments more people clipped
+npm run ml-diagnose      # learning curve + feature ablations, on average precision
+npm run ml-compare       # linear vs tree, crossed with feature sets
+npm run ml-transfer      # information-limited or transfer-limited
+npm run ml-regress       # predict how many people will press clip (R2, MAE, MAPE)
+npm run check-fires <export> # score a live run against the clip button
 ```
 
 The fire rate each channel is calibrated to is measured, not typed in. Over
@@ -249,6 +255,23 @@ and ludwig 9.5, against the 6/hour both used to be given — so the old target
 capped recall near 0.63 on either channel before the model was consulted. See
 FINDINGS for why the denominator has to be active hours and what it says
 instead if you use raw VOD duration.
+
+**The model is at the ceiling of what chat alone says.** Four levers were
+measured on the same held-out-by-channel folds: ten times the training data
+(+0.0008 average precision), a gradient-boosted tree instead of logistic
+regression (-0.0282, paired t = -1.52), 31 new features giving the model two-
+and ten-minute context instead of thirty seconds (+0.0019, t = 0.37), and
+letting the model train on the very channel it is scoring (+0.0016, t = 0.42).
+None of them move it. Six columns of message volume score 0.0963 AP against
+0.1044 for all forty-five features, so counting messages is most of the
+detector. See FINDINGS for the full tables and for why the channel-averaged
+numbers are about 0.03 too high.
+
+**A live precision number is not final when you first measure it.** The two
+90-minute runs scored 0.188 three days before they scored 0.500, off the same
+sixteen fires and the same code — clips get made and VODs get published after
+the fact, so presses that could not be placed on a timeline become placeable.
+Re-run `check-fires` before quoting a live figure, and attach the date to it.
 
 `exports/benchmark-*.json` contains the held-out windows as timestamps,
 features and labels with **no chat text**, so the result can be checked

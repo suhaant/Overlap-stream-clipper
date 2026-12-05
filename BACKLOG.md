@@ -18,12 +18,15 @@ Tick items off, and add new ones as they surface.
 - [x] Dedupe keeps the higher-scoring of an overlapping pair while the first is still inside its settle delay (src/dedupe.mjs, markCut); once a clip is cut it is final. Untested live: watch a run for a 'replaces' log line
 - [x] A superseded candidate is flagged `superseded` in `run.fires` and skipped by check-fires (renderedFires, src/dedupe.mjs). Untested live
 - [ ] Track precision over time: persist accepted/rejected decisions so threshold changes can be measured rather than guessed
+- [ ] A second modality is the only measured way forward: chat-only is information-limited (see FINDINGS "the ceiling is the signal"). Audio loudness already failed; untried is a transcript of the seconds before the spike, or vision on the clip window. Chat says the room reacted, not what to
+- [ ] Drop the 13 `_d` columns from MODEL_FEATURES: they are exactly `_w4 - _w30` and cost 0.0003 AP to remove, so they are 13 columns of nothing in every fit and every live score
 - [ ] Auto-calibrate `reactionLagMs` per channel by correlating chat spikes against audio-energy spikes in the buffer
 - [x] Raid detection — a raid converges hard and is not a clippable moment (USERNOTICE `msg-id=raid` mutes the model detector 90s in watch.mjs; the heuristic `SpikeDetector` path is not wired yet)
 - [x] `suppressUntil` is now wired into `SpikeDetector` and the `--heuristic` path of watch.mjs (tested, drops an open spike too)
 - [ ] Raid mute window (90s) is a guess: record a real raid, measure how long the unison paste lasts, and set it from data. record.mjs now logs raids, so this needs only a few days of recording and a script that measures post-raid convergence from `raidAudits`
 - [x] Recorder logs raid events as `_: 'raid'` audit records (src/recorder.mjs). Only data recorded from now on has them; add a `raidNear` feature/label to build-dataset once some exist
 - [x] Live `SpikeDetector` opened a spike at the 60s warmup edge on 200/200 steady-chat seeds: the baseline counted unobserved time as silent buckets, and the grid was phase-locked to startedAt. Both fixed in `#baseline`; 0/200 now. Only synthetic chat checked: watch the first 5 minutes of a real run for a false `spike:open`
+- [ ] Recall on 5+ press moments is 0.143 over 70 events, lowest of any bucket; lift over random (1.49x) says it is not being avoided, but 70 events cannot settle it. Needs live hours on dense channels (npm run recall-by-strength)
 - [ ] Giveaway/keyword-spam detection: "ps5", "XBOX", "Hi Lacy" convergence is entry spam, not reaction
 
 ## Output quality

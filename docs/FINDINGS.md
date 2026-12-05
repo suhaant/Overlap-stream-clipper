@@ -1559,3 +1559,373 @@ streaming hour.
 (Precision here is against every clustered press event, which is what a live
 run is scored against, not the benchmark's top-6-per-hour subset. It is not
 comparable to the 0.141 held-out figure.)
+
+---
+
+## The live precision number doubled without the model changing
+
+Three days after the two 90-minute live runs, I re-scored the same export
+files with the same code. Precision went from **0.188 (3 of 16 fires) to 0.500
+(8 of 16)**, 95% CI [0.280, 0.720].
+
+Nothing about the detector changed. The fires are the same sixteen rows in the
+same two JSON files. What changed is Twitch's side: clips got made and the
+VODs published, so presses that could not be placed on a timeline when I first
+measured can be placed now.
+
+**So a live precision figure measured within a day of the run is not a
+measurement.** It is a lower bound that drifts upward as the clip record
+fills in. Anything quoted from a fresh run needs the measurement date attached,
+and `check-fires` should be re-run before the number is repeated.
+
+The pooled 0.500 also hides that the two channels did not half-succeed — they
+went opposite ways:
+
+```
+            fires/h   precision       recall          real moments in window
+ludwig        5.33    8/8 = 1.000    8/34 = 0.235     22.65/hour
+hasanabi      5.33    0/8 = 0.000    0/4  = 0.000      2.66/hour
+```
+
+On ludwig every fire hit, 0.8–13.0s off the press. Its recall of 0.235 is
+*exactly* the budget ceiling — 5.33 fires an hour against 22.65 real moments
+an hour is 0.235 before the model is consulted. Recall there was limited by
+how often it was allowed to fire, not by whether it could tell.
+
+On hasanabi it fired twice as often as there were moments and hit none. That
+window ran at 2.66 moments/hour against his measured typical 9.0. Two of the
+eight fires landed ~55s from a real press, outside the 15s hit tolerance, so
+they score as misses; at 60s tolerance it is 2 of 8. `0.000` is not "caught
+nothing happening", it is "caught nothing within 15s".
+
+---
+
+## Recall does not fall as a moment gets stronger
+
+The ludwig run above caught 8 of 34 press events overall but **0 of the 4 that
+four or more people pressed independently**. If that held it would be the
+worst possible shape for the product: the moments worth posting are exactly
+the ones the crowd agreed on. `npm run recall-by-strength` asks the same
+question of 20 channels and 1,104 press events.
+
+It does not hold.
+
+```
+bucket        events   model recall          95% CI    random   lift
+--------------------------------------------------------------------
+1 press         719   0.197 (142)  [0.170, 0.228]   0.146   1.35x
+2 presses       189   0.302 ( 57)  [0.241, 0.370]   0.165   1.83x
+3-4             126   0.246 ( 31)  [0.179, 0.328]   0.125   1.97x
+5+               70   0.143 ( 10)  [0.079, 0.243]   0.096   1.49x
+```
+
+**Two statistics, disagreeing, neither significant:**
+
+```
+per channel, >=3 presses minus 1-2 presses    +0.142   t = 1.61, p = 0.107
+pooled over events                            -0.010
+```
+
+So the sign is not established and the honest answer is **no detectable
+relationship**. The live 0-for-4 was four events.
+
+Both numbers are reported because they disagree and because each has a flaw
+that the other does not. The per-channel mean gives a channel with three
+strong moments the same vote as one with seventy, and recall estimated from
+three events is worth almost nothing — the positive channels here are mostly
+n = 3 to 6, while the two with real sample size (ohnepixel at 71 strong
+events, elajjaz at 46) both go negative. Pooling has the opposite flaw: the
+busiest channel can decide it. When they disagree, this much data does not
+resolve the effect.
+
+**Three things were needed to make the question answerable at all:**
+
+1. **Score against every press event, not the benchmark's top-6/hour subset.**
+   That subset is *selected* by press count, so it compresses the exact axis
+   being tested. `docs/RESULTS.md`'s `recall` and `wRecall` columns sit within
+   0.005 of each other for every scorer, which looks like evidence of no
+   effect but is mostly an artifact of that compression.
+
+2. **Read lift over random, not raw recall.** The budget is fixed at 6 fires
+   an hour and the buckets are wildly different sizes, so a scorer firing
+   uniformly at random still shows different recall in each bucket — 0.146 to
+   0.096 across these four. Raw recall per bucket is not comparable; the ratio
+   to the control in the same bucket is.
+
+3. **Pair per channel.** A pooled trend across 20 channels of different
+   density can be produced entirely by which channels have strong moments.
+
+**What the lift column does show** is that the model's edge is *smallest* on
+single-press events: 1.35x against 1.83x and 1.97x on the middle buckets.
+Single presses are 65% of all events (719 of 1,104) and are already documented
+here as mostly one person saving a URL, median 2 views. Being relatively worse
+at those is the right direction. It is also why the headline metric scores
+against the top 6 of each hour rather than against everything anyone clipped.
+
+**The one real caveat**: the 5+ bucket is 70 events and its recall of 0.143 is
+the lowest in the table. Its lift of 1.49x is still above the single-press
+bucket's, so there is no evidence it is being avoided, but 70 events with a CI
+of [0.079, 0.243] is also not enough to be sure it is not. More live hours on
+dense channels is the thing that would settle it.
+
+---
+
+## Treated as an ML problem: the ceiling is the signal, not the model
+
+The detector has never clearly beaten a hand-written rule (0.141 against 0.130
+at precision@6/hour, overlapping intervals). That is usually one of three
+things -- too little data, the wrong model class, or the wrong features -- so
+this measures all three on the same folds. `npm run ml-diagnose`,
+`npm run ml-compare`, `npm run ml-transfer`.
+
+**First, a metric that can see a change.** precision@6/hour reads only the top
+six scores of an hour, so any improvement to the rest of the ranking registers
+as exactly zero. Average precision reads the whole ranking. Everything below
+is AP, held out by channel, with precision@6 reported alongside because the two
+can disagree and the product only cares about the second.
+
+### More data does not help. Neither does more labelled moments.
+
+```
+fraction   train rows        AP      lift     AUC
+0.1             10448    0.1010     3.01x  0.6620
+0.25            26123    0.1007     3.00x  0.6591
+0.5             52246    0.1008     3.00x  0.6593
+1              104493    0.1018     3.03x  0.6602
+```
+
+Flat. The thinning takes positives and negatives separately, so the 0.1 row is
+roughly 120 positive windows against 1,180 -- **ten times the labelled moments
+buys 0.0008 AP.** A model that saturates at a hundred examples is finding
+something very simple and then stopping.
+
+This matters beyond the model: the chat recorder exists to accumulate training
+data, and on this evidence more of it will not improve detection. Its value is
+in covering more channels and more kinds of moment, not in volume.
+
+### Thirteen of the forty-five features cannot be used, and volume does most of the rest
+
+```
+set                          cols        AP     lift     AUC
+all 45                         45    0.1044    3.11x   0.6766
+all minus the _d columns       32    0.1041    3.10x   0.6754
+only the _d columns            13    0.0588    1.75x   0.5802
+rate + convergence (shipped)   15    0.1018    3.03x   0.6602
+rate only                       6    0.0963    2.87x   0.6381
+shares only (no volume)        39    0.0824    2.46x   0.6419
+```
+
+`X_d` is defined as `X_w4 - X_w30` and both terms are already columns, so the
+thirteen delta features are exact linear combinations of features the model
+already has. Dropping all thirteen costs 0.0003. They were not wrong, they were
+free of information, and a linear model could never have used them.
+
+The second line is harder to look at: **six columns of message and chatter
+volume score 0.0963, and all thirty-nine shape features with volume removed
+score 0.0824.** Counting messages is a better detector than every convergence,
+brevity, emote and screaming measure in this repo put together. Adding shape to
+volume moves 0.0963 to 0.1044. That is a real gain and it is not the one the
+project's documentation implies.
+
+### The model class is not the problem
+
+The standing hypothesis was that the signal is a product -- high agreement at
+high volume is a moment, the same agreement at low volume is one person pasting
+-- and that logistic regression cannot represent a product. `src/gbdt.mjs` is a
+histogram gradient-boosted tree written for this, which gets interactions for
+free. It learns XOR to 0.994 where the linear model sits at chance, so the
+capability is real.
+
+It does not help here.
+
+```
+model / features           cols       AP   AP(wt)     AUC      P@6     R@6
+logreg, shipped 15           15   0.1018   0.0662  0.6602   0.1622  0.4350
+logreg, all 45               45   0.1044   0.0664  0.6766   0.1539  0.4072
+logreg, 45 + context         76   0.1064   0.0712  0.6694   0.1444  0.3575
+tree, shipped 15             15   0.0736   0.0510  0.6641   0.1463  0.3731
+tree, all 45                 45   0.0679   0.0456  0.6413   0.1460  0.3735
+tree, 45 + context           76   0.0693   0.0485  0.6526   0.1280  0.3488
+tree, context only           31   0.0833   0.0523  0.6157   0.1223  0.2996
+```
+
+Paired over channels, the tree is *worse*: -0.0282 against the same features
+(t = -1.52, 5 of 17 channels better). With ~1,180 positives per fold and whole
+channels held out, the linear model's much stronger bias is an advantage, and
+the tree loses hardest on exactly the channels where the linear model looks
+best -- zerkaa 0.4449 to 0.1565, gotaga 0.3107 to 0.1979. Those are also the
+smallest test sets, which is the next problem.
+
+### The headline average was inflated by channels too small to measure
+
+`AP(wt)` above weights each channel by its positive count instead of giving
+each one vote. Every number drops by about 0.03.
+
+```
+kr1stw          12 positives in   6509 windows
+zerkaa          12 positives in     72 windows
+rumathra        18 positives in    138 windows
+...
+bratishkinoff  213 positives in  20253 windows
+```
+
+Eleven of seventeen channels have fewer than fifty positive windows, and
+zerkaa contributes a seventeenth of the mean from twelve positives in
+seventy-two windows. Its AP of 0.4449 is not a measurement of anything. The
+ordering of the models survives the reweighting, so no conclusion here changes,
+but **the real level is about 0.07 AP, not 0.10.**
+
+This also retracts something I said earlier in this session. I described
+kr1stw's AUC of 0.3048 as the model being "systematically inverted" on that
+channel. It has twelve positive windows. That is noise, not inversion.
+
+### Longer context does not help either
+
+Every existing feature compares a 4- or 10-second window against a 30-second
+one, so nothing knows where an instant sits in the channel's own distribution.
+`src/context.mjs` adds 31 features that do: z-scores and percentile ranks
+against trailing 2- and 10-minute windows, slopes, how long chat has been
+elevated, and how long since it last spiked. All channel-relative, all causal,
+all computed by a tracker the live path can use unchanged.
+
+It is worth **+0.0019 AP, t = 0.37, 9 of 17 channels** for the linear model and
++0.0014 for the tree. Nothing.
+
+So it is **not wired into the live detector.** `src/context.mjs` exists, is
+tested, and is used by the analysis tools, but putting 31 columns of state into
+the live scoring path for +0.002 AP would be cost with no return. It stays
+available for the day a second signal makes temporal context worth having
+again.
+
+Worse, it costs precision@6: 0.1622 to 0.1444. Adding features improved the
+whole ranking by a hair and made the top six worse, which is the metric the
+product actually ships.
+
+### And it is not transfer: letting the model see the channel buys nothing
+
+The last chat-side hypothesis was that chat does say when a moment happens but
+says it differently per channel, so a model fitted on seventeen other
+streamers brings the wrong boundary. If so the fix would be adaptation, which
+is very available -- the live detector already watches one channel for hours.
+
+The test holds the test rows fixed and varies only what training is allowed.
+Within-channel splitting is by alternating ten-minute blocks, not at random,
+because rows are one per second from 30-second windows and a random split would
+put the same moment on both sides.
+
+```
+base rate                       0.0161
+trained on other channels       0.0957   (5.95x base)
+plus this channel's own blocks  0.0973   (6.05x base)
+this channel's own blocks only  0.0623   (3.87x base)
+
+both minus others-only          +0.0016  t = 0.42  11/15 channels better
+own-only minus others-only      -0.0334  t = -1.15  6/15 channels better
+```
+
+**Training on the very channel being scored is worth +0.0016 AP.** Not
+transfer-limited. Per-channel adaptation is not the lever, and the third row
+says why training on one channel alone fails: there are not enough moments on
+any single channel to fit on.
+
+### What this adds up to
+
+Four independent levers, each measured on the same folds:
+
+```
+more data                  flat learning curve           +0.0008
+model class (trees)        worse, paired t = -1.52       -0.0282
+longer context             t = 0.37                      +0.0019
+on-channel adaptation      t = 0.42                      +0.0016
+```
+
+A fifth measurement, below, points the same way from a different direction:
+asked how *big* a moment will be rather than whether one is happening, the
+same features give a negative R^2 and beat a constant on 9 of 19 channels.
+
+None of them move it. Chat in a 30-second window carries about 3x chance worth
+of information about whether a clip-worthy moment is happening, and the shipped
+model already extracts nearly all of it. **This is information-limited, and the
+limit is the signal rather than anything about how it is being modelled.**
+
+That is a more useful result than another 0.01. It says to stop engineering
+chat features, and it narrows what is left to two things:
+
+1. **A second modality.** Audio loudness was already tested and is not it (see
+   above). What is untried is what the streamer and the game actually did --
+   a transcript of the seconds before the spike, or vision on the clip window.
+   Chat says *that* the room reacted; it does not say what to.
+
+2. **Accepting the precision and spending it well.** At 0.07-0.10 AP the
+   ranking is real but thin, and the product answer to a thin ranking is a
+   review queue, which already exists. Raising the fire budget trades precision
+   for recall smoothly with no cliff, and a human says yes or no.
+
+The one thing not worth doing again is a feature or a model. That question is
+now answered with four measurements instead of a hunch.
+
+---
+
+## Predicting how big a moment will be: R^2 is negative
+
+The detector answers a binary question, so R^2 and MAPE do not apply to it.
+There is a continuous target here though, and it is the one a ranked review
+queue should be sorted by: **how many people independently press the clip
+button.** `npm run ml-regress` fits it with the same 76 features, the same
+leave-one-channel-out folds, and a Poisson objective, which is the right loss
+for a small count whose variance grows with its mean.
+
+Two framings, because only the second has a well-posed R^2. 25.3% of windows
+sit inside some press event's acceptance window; the rest have a target of
+zero, which is where MAPE becomes undefined.
+
+```
+target / loss                  chans      R2    flatR2       MAE   flatMAE      RMSE
+every window, poisson             20  -0.4550  -0.4274  0.6897  0.7331  1.0183
+every window, squared             20  -0.6864  -0.4274  0.7099  0.7331  1.0362
+given a moment, poisson           19  -2.1662  -3.0890  1.0499  1.1828  1.4322
+given a moment, squared           19  -2.9893  -3.0890  1.1130  1.1828  1.5246
+
+target / loss                   MAPE     sMAPE   poisDev  flatPoisDev   mean y
+every window, poisson          0.599     1.701     1.530        1.523     0.49
+given a moment, poisson        0.690     0.535     1.003        1.023     1.69
+given a moment, squared        0.752     0.554     1.078        1.023     1.69
+```
+
+**Read the negative R^2 carefully.** It is computed against the held-out
+channel's own mean, which the model does not know. The `flat` column is the
+honest constant -- predict the training mean -- and it is negative too
+(-3.0890), because channels differ in how many people clip an average moment.
+So the model at -2.1662 does recover part of that channel-level offset. It is
+still far worse than simply knowing that streamer's average.
+
+Every metric agrees on the size of the win over a constant, and it is small:
+
+```
+MAE               1.0499 against 1.1828    11% better
+Poisson deviance  1.003  against 1.023      2% better
+beats the constant on 9 of 19 channels     a coin flip
+MAPE              0.690                     typical error is 69% of the truth
+```
+
+On a target whose mean is 1.69 presses, a typical prediction is off by one
+press. **The features do not carry magnitude.**
+
+MAPE is reported because it was asked for, with the caveat that it is the
+weakest of these numbers: on the every-window framing it silently drops three
+quarters of the rows, since dividing by a zero target is undefined, which
+turns it into "MAPE among moments that happened" -- a different and much
+easier question. sMAPE and the Poisson deviance are defined at zero and are
+the ones to judge by.
+
+**This explains the earlier result rather than adding to it.** The
+press-strength test found no relationship between how many people clipped a
+moment and whether the detector caught it (+0.142 per channel against -0.010
+pooled, neither significant). The reason is here: the feature vector contains
+roughly no information about magnitude, so there is nothing for a relationship
+to be made of. Two analyses, arrived at separately, agreeing.
+
+It also closes off a product idea worth closing off. Ranking the review queue
+by predicted press count would be better than ranking it by fire probability
+only if the prediction were any good. It is not, so the queue should stay
+ordered by the classifier's score.
