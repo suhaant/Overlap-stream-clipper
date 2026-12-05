@@ -53,27 +53,39 @@ export function peakPick(scored, { refractorySec = 45 } = {}) {
 }
 
 /**
- * Precision@k for one channel.
+ * Which events the top-k detections caught, one boolean per event.
  *
- * Each event can be claimed once. Two detections bracketing the same moment
- * are one hit and one false positive, not two hits.
+ * Each event can be claimed once, by the detection that lands nearest it. Two
+ * detections bracketing the same moment are one hit and one false positive,
+ * not two hits.
+ *
+ * This is the single definition of what a hit is. precisionAtK counts it, and
+ * anything asking *which* events were caught -- recall split by how many
+ * people pressed clip, say -- reads the mask instead of writing the matching
+ * rule out a second time where it can drift.
  */
-export function precisionAtK(detections, events, { k, ...match } = {}) {
+export function hitMask(detections, events, { k, ...match } = {}) {
   const { maxLeadSec, graceSec } = { ...DEFAULT_MATCH, ...match };
-  const top = detections.slice(0, k);
-  const claimed = new Set();
-  let hits = 0;
+  const hit = new Array(events.length).fill(false);
 
-  for (const d of top) {
+  for (const d of detections.slice(0, k)) {
     let best = null, bestGap = Infinity;
     for (let i = 0; i < events.length; i++) {
-      if (claimed.has(i)) continue;
+      if (hit[i]) continue;
       const lead = (events[i].atMs - d.t) / 1000;   // positive = fired early
       if (lead > maxLeadSec || lead < -graceSec) continue;
       if (Math.abs(lead) < bestGap) { bestGap = Math.abs(lead); best = i; }
     }
-    if (best !== null) { claimed.add(best); hits++; }
+    if (best !== null) hit[best] = true;
   }
+  return hit;
+}
+
+/** Precision@k for one channel. */
+export function precisionAtK(detections, events, { k, ...match } = {}) {
+  const top = detections.slice(0, k);
+  const hits = hitMask(detections, events, { k, ...match })
+    .reduce((s, h) => s + (h ? 1 : 0), 0);
 
   return {
     k: top.length,

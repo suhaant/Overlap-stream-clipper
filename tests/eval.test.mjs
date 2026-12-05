@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { peakPick, precisionAtK, weightedRecall, evaluate, bootstrapCI } from '../src/eval.mjs';
+import { peakPick, precisionAtK, weightedRecall, evaluate, bootstrapCI, hitMask } from '../src/eval.mjs';
 import { makeRandom } from '../src/baselines.mjs';
 import { qualifyEvents, windowBlocks } from '../src/clipstore.mjs';
 
@@ -163,4 +163,53 @@ test('windowBlocks splits on pickable windows, not the wall clock', () => {
   assert.deepEqual(windowBlocks(times, 10), [9_000_000]);
   assert.deepEqual(windowBlocks(times, 20), []);
   assert.equal(windowBlocks(times, 5).length, 3);
+});
+
+test('hitMask marks which events were caught, not just how many', () => {
+  const events = [{ atMs: 10_000 }, { atMs: 60_000 }, { atMs: 200_000 }];
+  // One detection 5s before the second event; nothing near the others.
+  const mask = hitMask([{ t: 55_000, score: 1 }], events, { k: 1 });
+  assert.deepStrictEqual(mask, [false, true, false]);
+});
+
+test('hitMask claims each event once, by the nearest detection', () => {
+  const events = [{ atMs: 100_000 }];
+  // Two detections bracket one moment. It is one hit, not two.
+  const mask = hitMask(
+    [{ t: 99_000, score: 2 }, { t: 80_000, score: 1 }], events, { k: 2 });
+  assert.deepStrictEqual(mask, [true]);
+});
+
+test('hitMask and precisionAtK agree on the count', () => {
+  const events = [{ atMs: 10_000 }, { atMs: 60_000 }, { atMs: 200_000 }];
+  const dets = [
+    { t: 8_000, score: 3 },      // 2s early  -> hits event 0
+    { t: 58_000, score: 2 },     // 2s early  -> hits event 1
+    { t: 500_000, score: 1 },    // nowhere   -> false positive
+  ];
+  const mask = hitMask(dets, events, { k: 3 });
+  const p = precisionAtK(dets, events, { k: 3 });
+  assert.strictEqual(mask.filter(Boolean).length, p.hits);
+  assert.strictEqual(p.hits, 2);
+});
+
+test('hitMask respects the lead window in both directions', () => {
+  const events = [{ atMs: 100_000 }];
+  // maxLeadSec 45: firing 50s early is too early to count.
+  assert.deepStrictEqual(
+    hitMask([{ t: 50_000, score: 1 }], events, { k: 1 }), [false]);
+  // graceSec 5: firing 10s late is too late.
+  assert.deepStrictEqual(
+    hitMask([{ t: 110_000, score: 1 }], events, { k: 1 }), [false]);
+  // 40s early is inside the window.
+  assert.deepStrictEqual(
+    hitMask([{ t: 60_000, score: 1 }], events, { k: 1 }), [true]);
+});
+
+test('hitMask ignores detections past k', () => {
+  const events = [{ atMs: 100_000 }];
+  // The only detection that would hit is ranked second, and k is 1.
+  const mask = hitMask(
+    [{ t: 500_000, score: 9 }, { t: 99_000, score: 1 }], events, { k: 1 });
+  assert.deepStrictEqual(mask, [false]);
 });
