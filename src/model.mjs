@@ -116,16 +116,46 @@ export const FEATURE_SETS = {
 };
 
 /** Fit on these rows; returns a scorer usable by the evaluation harness. */
+/**
+ * The model's derived vector merged back onto the row, in one namespace.
+ *
+ * `MODEL_FEATURES` are derived names -- `messages_r4` is computed from
+ * `w4_messages` and `w30_messages` -- so NONE of them exist as fields on a
+ * dataset row. Anything that reads features off a row directly therefore sees
+ * 45 undefined values, and a model fitted on that trains on nothing while
+ * every test still passes. That is exactly what happened the first time a tree
+ * model was pointed at this dataset: it reported an AP equal to the base rate
+ * and an AUC of exactly 0.5, because every feature was constant.
+ *
+ * So anything that wants to read features by name reads them from here, and
+ * extras already on the row (src/context.mjs output) are preserved.
+ */
+export function flatten(rows) {
+  return rows.map(r => ({ ...r, ...modelFeatures(r) }));
+}
+
+/**
+ * @param opts.derive  how to get the feature vector from a row. The default
+ *   derives it, which is right for a raw dataset row. Pass `r => r` for rows
+ *   already put through `flatten`, so a linear model and a tree model can be
+ *   compared on byte-identical inputs.
+ */
 export function makeLogreg(trainRows, opts = {}) {
   const keys = opts.features ?? MODEL_FEATURES;
+  const derive = opts.derive ?? modelFeatures;
   const rows = subsample(trainRows, opts);
-  const vectors = rows.map(modelFeatures);
+  const vectors = rows.map(derive);
+  const missing = keys.filter(k => vectors[0][k] === undefined);
+  if (missing.length) {
+    throw new Error(`makeLogreg: ${missing.length} feature(s) absent from the ` +
+      `training rows, first: ${missing.slice(0, 3).join(', ')}`);
+  }
   const scaler = fitScaler(vectors, keys);
   const X = vectors.map(v => applyScaler(scaler, v));
   const y = rows.map(r => ((r.y ?? r.label) === 1 ? 1 : 0));
   const model = fit(X, y, opts);
 
-  const scorer = (r) => predict(model, applyScaler(scaler, modelFeatures(r)));
+  const scorer = (r) => predict(model, applyScaler(scaler, derive(r)));
   // Exposed so tools can print what it learned instead of trusting the number.
   scorer.model = model;
   scorer.scaler = scaler;

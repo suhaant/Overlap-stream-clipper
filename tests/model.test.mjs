@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   modelFeatures, MODEL_FEATURES, RATE_FEATURES, FEATURE_SETS,
-  makeLogreg, subsample,
+  makeLogreg, subsample, flatten,
 } from '../src/model.mjs';
 
 /** A window row at a given absolute volume and short/long ratio. */
@@ -76,4 +76,30 @@ test('the fit learns a rate spike and transfers across channel size', () => {
   // Trained only on chats of 50-450; must still work on one 100x bigger.
   assert.ok(scorer(row({ base: 50_000, spike: 4 })) > scorer(row({ base: 50_000, spike: 1 })),
     'the model must not depend on absolute volume');
+});
+
+test('flatten puts derived features on the row without losing extras', () => {
+  const raw = { t: 1, w4_messages: 10, w30_messages: 5, ctx_extra: 0.5 };
+  const [flat] = flatten([raw]);
+  assert.strictEqual(flat.messages_r4, 2);      // derived
+  assert.strictEqual(flat.w4_messages, 10);     // original kept
+  assert.strictEqual(flat.ctx_extra, 0.5);      // precomputed extra kept
+});
+
+test('makeLogreg with derive: identity reads flattened rows', () => {
+  const rows = [];
+  for (let i = 0; i < 200; i++) {
+    rows.push({ t: i, w4_messages: i, w30_messages: 10, y: i > 100 ? 1 : 0 });
+  }
+  const flat = flatten(rows);
+  const s = makeLogreg(flat, { features: ['messages_r4'], derive: (r) => r });
+  assert.ok(s(flat[199]) > s(flat[0]));
+});
+
+test('makeLogreg errors on a feature the rows do not carry', () => {
+  const rows = [];
+  for (let i = 0; i < 100; i++) rows.push({ t: i, w4_messages: i, w30_messages: 5, y: i > 50 ? 1 : 0 });
+  assert.throws(
+    () => makeLogreg(flatten(rows), { features: ['not_a_feature'], derive: (r) => r }),
+    /absent from the training rows/);
 });
