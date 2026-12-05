@@ -31,7 +31,12 @@
     "recall-diagnosis": "node tools/recall-diagnosis.mjs",
     "audio-probe": "node tools/audio-probe.mjs",
     "queue": "node tools/queue.mjs",
-    "live-now": "node tools/live-now.mjs"
+    "live-now": "node tools/live-now.mjs",
+    "recall-by-strength": "node tools/recall-by-strength.mjs",
+    "ml-diagnose": "node tools/ml-diagnose.mjs",
+    "ml-compare": "node tools/ml-compare.mjs",
+    "ml-regress": "node tools/ml-regress.mjs",
+    "ml-transfer": "node tools/ml-transfer.mjs"
   },
   "engines": {
     "node": ">=22"
