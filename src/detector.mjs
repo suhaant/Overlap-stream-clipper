@@ -133,9 +133,22 @@ export class SpikeDetector extends EventEmitter {
   #baseline(now) {
     const c = this.cfg;
     const to = now - c.baselineExcludeMs;
-    const from = now - c.baselineWindowMs;
-    const nb = Math.floor((to - from) / c.shortWindowMs);
+    // Never bucket time before we were listening. Without this clamp the first
+    // minutes treated ~180s of unobserved time as silent buckets, so the median
+    // was 0, sigma hit its floor of 1, and an ordinary 15-chatter window read as
+    // z~15: on steady synthetic chat the detector opened a spike at exactly the
+    // 60s warmup edge on 200 of 200 seeds. Absence of data is not quiet chat.
+    const observedFrom = Math.max(now - c.baselineWindowMs, this.startedAt ?? -Infinity);
+    const nb = Math.floor((to - observedFrom) / c.shortWindowMs);
     if (nb < c.minBuckets) return null;
+    // Anchor the grid to its recent end, not to where observation began. Pinned
+    // to startedAt the grid stays phase-locked to whatever rhythm the first
+    // minutes had, and a sliding 4s window then straddles two buckets and reads
+    // high against them; once the 240s window slides the phase drifts and the
+    // artefact vanishes, so the detector behaved differently before and after
+    // minute four. Walking back from `to` makes warmup the same calculation
+    // as steady state, just with fewer buckets.
+    const from = to - nb * c.shortWindowMs;
 
     const sets = Array.from({ length: nb }, () => new Set());
     for (const e of this.events) {

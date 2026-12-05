@@ -207,3 +207,34 @@ test('suppression only ever extends on the heuristic detector too', () => {
   det.suppressUntil(2000);
   assert.strictEqual(det.quietUntil, 5000);
 });
+
+test('warmup edge: steady chat opens no spike on any of 40 seeds', () => {
+  // Regression: the baseline once bucketed 240s back from `now` even when only
+  // 48s had been observed, so the unobserved ~180s counted as silence (median 0,
+  // sigma 1) and every seed opened a spike at exactly warmupMs. 40 seeds, not
+  // one, because the original fixture seed happened to hide it.
+  const start = 1_700_000_000_000;
+  let opened = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const msgs = steadyChat({ startT: start, durationMs: 150000, seed });
+    const det = new SpikeDetector();
+    det.on('spike:open', () => opened++);
+    det.startedAt = msgs[0].t;
+    let i = 0;
+    for (let now = msgs[0].t; now <= msgs.at(-1).t; now += det.cfg.tickMs) {
+      while (i < msgs.length && msgs[i].t <= now) det.ingest(msgs[i++]);
+      det.tick(now);
+    }
+  }
+  assert.strictEqual(opened, 0, `${opened} of 40 steady-chat runs opened a spike during warmup`);
+});
+
+test('a real reaction just after warmup still fires (clamping did not deafen it)', () => {
+  const start = 1_700_000_000_000;
+  const msgs = [
+    ...steadyChat({ startT: start, durationMs: 120000 }),
+    ...massReaction({ atT: start + 75000 }),
+  ];
+  const { fired } = run(msgs);
+  assert.strictEqual(fired.length, 1);
+});
