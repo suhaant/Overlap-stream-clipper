@@ -233,7 +233,7 @@ measured across all ticks it is ~4,500.
 ## Reproducing
 
 ```bash
-npm test                 # 232 tests
+npm test                 # 256 tests
 npm run build-dataset    # chat + labels -> feature rows
 npm run evaluate         # the table above
 npm run train            # fit and calibrate the live detector
@@ -268,6 +268,33 @@ was written, not when it was broadcast, and a live HLS reader sits several
 segments behind the edge. That offset has to be measured the way
 `reactionLagMs` was, because matching frames to chat as if the clocks agreed
 would misalign every row in the same direction.
+
+**What the first 35 hours of capture measured, 2026-12-06.** 31 channel-hours
+of video against a design capacity of 280 — 11%. Two causes, both found by
+checking the log against ground truth rather than reading it.
+
+Nine of twenty-five channels were never attempted once: positions 17 to 25 of
+`channels.json`, three of them live at the time. A flat five-minute cooldown
+meant the dark head of the list was re-probed on every poll and consumed the
+whole slot budget, so the tail never got a turn. Offline verdicts now double
+their wait up to an hour.
+
+And yt-dlp's offline verdict turned out not to be evidence. It reports a
+throttled or timed-out metadata request in the same sentence as a channel that
+is genuinely not streaming, so `looksOffline` was right about the words and
+wrong about the fact: five of the six live channels the fleet had just filed as
+offline resolved when asked again directly. The chat recorder already knows,
+and writes it to disk, so `chatLiveness` reads the current and previous hour's
+file and the fleet believes that over yt-dlp. A channel whose chat is flowing
+is contested rather than offline — a minute's retry, and its own line in the
+log. This is the offline-versus-fault split from `looksOffline` extended to the
+case where the resolver itself is the unreliable witness.
+
+The remaining loss is not software. The laptop was asleep for 18.7 of those
+34.8 hours, in 77 gaps, the longest 93 minutes. Each wake makes every sampler
+look stalled — identical gap sizes across independent ffmpeg processes is the
+signature — and the watchdog correctly kills and relaunches them all, because
+those HLS readers are dead anyway. No code change recovers that time.
 
 The fire rate each channel is calibrated to is measured, not typed in. Over
 eight recent broadcasts hasanabi supplies 9.0 moments in a median active hour
