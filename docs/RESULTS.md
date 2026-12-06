@@ -328,6 +328,15 @@ the count, so a stream genuinely returning is not punished for the argument.
 Against the live data the new oracle calls exactly one channel live, and it is
 the one with frames.
 
+One thing the fix changed that is worth writing down because it was not the
+plan: the contested cooldown barely matters. A channel just probed is the most
+recently probed, so the fairness ordering sends it to the back of the queue and
+its next turn depends on how many other channels are eligible, not on its own
+one-minute wait. Measured over nine minutes at 25 channels, `bratishkinoff` got
+one contested probe, not nine. So the 55 wasted probes were never a tight loop,
+they were a slow bleed -- and the cap engages over tens of minutes rather than
+three. The log line no longer promises a retry time, having guessed wrong twice.
+
 That 1-of-8-slots reading is also the correct one, which is worth saying because
 the 5 of 8 recorded above is not a steady state — it was peak hours. At 23:15
 UTC on a Sunday, with a channel list this EU- and RU-heavy, 24 dark channels is

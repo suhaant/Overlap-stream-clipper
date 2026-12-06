@@ -103,12 +103,16 @@ fleet.onChannelSkip = ({ channel, reason, until }) => console.log(
  * the log then yt-dlp, not the fleet, is what needs attention.
  */
 // "busy", not "live": an offline Twitch chat room stays open and keeps
-// talking, which is exactly the mistake this used to make. And "next poll",
-// not "in 1m": the short cooldown only makes it eligible again: the asking
-// still happens on the poll interval.
+// talking, which is exactly the mistake this used to make.
+//
+// And no promise about when it is asked again, because this line cannot keep
+// one. The short cooldown is a floor, not a schedule: a channel just probed is
+// the most recently probed, so the fair ordering sends it to the back and its
+// next turn depends on how many others are eligible. Measured at 25 channels:
+// one contested probe in nine minutes, where "retrying in 1m" and then
+// "next poll" had both claimed otherwise.
 fleet.onChannelContested = ({ channel, attempt, of }) => console.log(
-  `[${channel}] chat is busy but yt-dlp refuses (${attempt}/${of})`
-  + ' -- asking again next poll');
+  `[${channel}] chat is busy but yt-dlp refuses (${attempt}/${of})`);
 /**
  * A fault is not a quiet night and must not read like one.
  *
@@ -120,7 +124,7 @@ fleet.onChannelContested = ({ channel, attempt, of }) => console.log(
 fleet.onChannelFault = ({ channel, reason }) => console.error(`[${channel}] CANNOT CAPTURE: ${reason}`);
 fleet.onChannelEnd = ({ channel, offline, gaveUp, contested }) => console.log(
   contested
-    ? `[${channel}] dropped out while chat is busy -- asking again next poll`
+    ? `[${channel}] dropped out while chat is busy`
     : `[${channel}] stopped${offline ? ' (stream ended)' : ''}${gaveUp && !offline ? ` -- ${gaveUp}` : ''}`);
 fleet.onRestart = ({ channel, attempt, expired }) => console.log(
   `[${channel}] restarted (attempt ${attempt}${expired ? ', expired token' : ''})`);
