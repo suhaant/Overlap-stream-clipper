@@ -1,7 +1,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import {
   closeSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync,
-  statSync, statfsSync,
+  statfsSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { ffmpegBin } from './ffmpeg.mjs';
