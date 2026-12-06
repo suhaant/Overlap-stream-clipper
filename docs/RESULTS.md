@@ -276,8 +276,16 @@ checking the log against ground truth rather than reading it.
 Nine of twenty-five channels were never attempted once: positions 17 to 25 of
 `channels.json`, three of them live at the time. A flat five-minute cooldown
 meant the dark head of the list was re-probed on every poll and consumed the
-whole slot budget, so the tail never got a turn. Offline verdicts now double
-their wait up to an hour.
+whole slot budget, so the tail never got a turn.
+
+Backing the cooldown off was the obvious fix and it was not enough. Fifteen
+minutes of running measured it: 13 of 25 asked, positions 17-25 still
+untouched. Doubling only shrinks the dark head's share asymptotically, because
+the poll interval and the first backoff are the same number, so every time its
+cooldown expires it takes the whole poll again. Asking in order of who has
+waited longest bounds it instead -- every channel within `ceil(n / budget)`
+polls. Ten minutes after that shipped: 19 of 25 asked, and `singsing` and
+`dmitry_bale`, which had never been asked once in 35 hours, were sampling.
 
 And yt-dlp's offline verdict turned out not to be evidence. It reports a
 throttled or timed-out metadata request in the same sentence as a channel that

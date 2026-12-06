@@ -638,3 +638,50 @@ test('a sampler that gives up is a fault, not a channel that went quiet', async 
     + 'and must not earn the backoff meant for dark channels');
   f.stop();
 });
+
+test('every channel is asked within a bounded number of polls', async () => {
+  // The case the backoff alone did not fix, at the real sizes. 25 channels,
+  // 8 slots, all of them dark: 15 minutes after the backoff shipped only 13
+  // had been asked and positions 17-25 had not been touched, because the head
+  // of the list reclaimed the whole budget every time its cooldown expired.
+  const channels = Array.from({ length: 25 }, (_, i) => `ch${String(i + 1).padStart(2, '0')}`);
+  let t = 1_000_000;
+  const asked = new Set();
+  const f = new FrameFleet(channels, {
+    dir: tmp(), maxConcurrent: 8, staggerMs: 0, pollMs: 10, now: () => t,
+    spawnFn: fakeSpawner().fn, isLive: () => false,
+    resolve: (ch) => {
+      asked.add(ch);
+      throw Object.assign(new Error(`${ch}: The channel is not currently live`), { offline: true });
+    },
+  });
+
+  // 25 channels, 8 a poll: four polls is the arithmetic floor.
+  for (let i = 0; i < 4; i++) {
+    f.poll();
+    await sleep(10);
+    t += 10;
+  }
+  const missed = channels.filter(c => !asked.has(c));
+  assert.deepEqual(missed, [],
+    `every channel must get a turn; ${missed.length} never asked in 4 polls`);
+  f.stop();
+});
+
+test('a channel already sampling is never re-probed, fair order or not', async () => {
+  const { fn } = fakeSpawner();
+  let t = 1_000_000;
+  const asked = [];
+  const f = new FrameFleet(['a', 'b'], {
+    dir: tmp(), maxConcurrent: 2, staggerMs: 0, pollMs: 10, now: () => t,
+    spawnFn: fn, isLive: () => null,
+    resolve: (ch) => { asked.push(ch); return 'm'; },
+  });
+  f.poll();
+  await sleep(10);
+  t += 10;
+  f.poll();
+  await sleep(10);
+  assert.deepEqual(asked, ['a', 'b'], 'resolving costs a yt-dlp call and must not repeat');
+  f.stop();
+});

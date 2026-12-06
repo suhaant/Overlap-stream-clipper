@@ -479,11 +479,9 @@ export function chatLiveness(chatDir, {
  * it costs chat hours to collect. So this samples a subset, and the subset is
  * small enough to leave the machine idle-ish.
  *
- * Priority is list order, so channels.json order decides who gets a slot.
- * Ranking by historical press count would be better and is in the backlog.
- * Order is kept deliberately rather than rotated: a channel that is dark gets
- * a longer and longer wait instead of a turn, which frees the probe budget
- * without giving position 25 the same claim on a slot as position 1.
+ * Channels are asked in order of who has waited longest, with channels.json
+ * order breaking ties. Ranking slots by historical press count would be better
+ * and is in the backlog.
  */
 export class FrameFleet {
   constructor(channels, {
@@ -507,6 +505,8 @@ export class FrameFleet {
     this.cooldown = new Map();
     /** Consecutive offline verdicts per channel, which lengthen the wait. */
     this.misses = new Map();
+    /** When each channel was last asked, so the asking can be made fair. */
+    this.probedAt = new Map();
     this.stopped = false;
   }
 
@@ -582,8 +582,9 @@ export class FrameFleet {
     if (this.stopped) return [];
     const started = [];
     let slot = 0;
+
+    const eligible = [];
     for (const channel of this.channels) {
-      if (this.active.size + started.length >= this.maxConcurrent) break;
       if (this.active.has(channel)) continue;
       const until = this.cooldown.get(channel);
       if (until !== undefined && this.now() < until) {
@@ -595,7 +596,33 @@ export class FrameFleet {
         this.cooldown.delete(channel);
         this.misses.delete(channel);
       }
+      eligible.push(channel);
+    }
+    // Longest-unasked first, list order breaking ties because sort is stable.
+    //
+    // Backing the cooldown off was not enough on its own, and the 15 minutes
+    // after it shipped measured that: 13 of 25 channels probed, and positions
+    // 17-25 still untouched. Doubling only shrinks the dark head's share of
+    // the budget asymptotically -- every time its cooldown expires it takes
+    // the whole poll again, because the poll interval and the first backoff
+    // are the same number. Ordering by who has waited longest bounds it
+    // instead: every channel is asked within ceil(n / budget) polls.
+    //
+    // This does cost something real. channels.json order no longer decides who
+    // gets a slot when slots are scarce, only who wins a tie. Probing and
+    // holding a slot are different resources and only one of them is scarce:
+    // in practice two to four of eight slots are filled, so fairness in asking
+    // is worth more than priority in granting. Ranking slots by historical
+    // press count is still the backlog item it was.
+    eligible.sort((a, b) =>
+      (this.probedAt.get(a) ?? -Infinity) - (this.probedAt.get(b) ?? -Infinity));
+
+    for (const channel of eligible) {
+      if (this.active.size + started.length >= this.maxConcurrent) break;
       started.push(channel);
+      // Recorded now, not when the resolve returns: a slow yt-dlp must not be
+      // able to put the same channel at the front of the next poll as well.
+      this.probedAt.set(channel, this.now());
       const delay = slot++ * this.staggerMs;
       const t = setTimeout(() => {
         if (this.stopped || this.active.has(channel)) return;
