@@ -1,5 +1,8 @@
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, rmSync, statSync, statfsSync } from 'node:fs';
+import {
+  closeSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync,
+  statSync, statfsSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { ffmpegBin } from './ffmpeg.mjs';
 import { restartDelayMs, looksLikeExpiredToken } from './buffer.mjs';
@@ -447,24 +450,88 @@ export class FrameSampler {
  * null (nothing recorded for this channel, so no opinion). Null matters: a
  * channel the recorder is not watching must not be read as offline.
  */
+/** The recorder names its files in UTC; frame directories are local. */
+function hourFile(ms) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}`
+    + `-${pad(d.getUTCHours())}.jsonl`;
+}
+
+/**
+ * The last `bytes` of a file, or null if it is not there. A tail that begins
+ * mid-file begins mid-line, and nothing here trims that fragment: the caller
+ * parses each line as JSON and a fragment does not parse, which is a stricter
+ * check than dropping the first line would be -- and does not throw away a
+ * whole line when the read happens to land on a boundary.
+ */
+function readTail(path, bytes) {
+  let fd;
+  try { fd = openSync(path, 'r'); } catch { return null; }
+  try {
+    const { size } = fstatSync(fd);
+    const from = Math.max(0, size - bytes);
+    const buf = Buffer.alloc(size - from);
+    if (buf.length > 0) readSync(fd, buf, 0, buf.length, from);
+    return buf.toString('utf8');
+  } finally { closeSync(fd); }
+}
+
+/**
+ * Is this channel's chat busy enough to mean the stream is up?
+ *
+ * The chat recorder is the cheapest liveness oracle on hand: it is already
+ * running, it writes one file per channel-hour, and reading its tail costs no
+ * network at all. That matters because yt-dlp cannot be trusted on this
+ * question -- it reports a throttled or timed-out metadata request with the
+ * same sentence as a genuinely dark channel, and 5 of 6 live channels the
+ * fleet had just filed as offline resolved on a direct retry.
+ *
+ * WHY A RATE AND NOT A FRESH FILE. The first version of this asked only
+ * whether the recorder had written in the last three minutes, and that was
+ * wrong in a way the first day measured. A Twitch chat room stays open after
+ * the broadcast ends, and an active community keeps talking in it, so one
+ * message every forty seconds read as "live" and pinned four dark channels in
+ * a retry loop -- 55 wasted probes. The separation in the real data is not
+ * subtle: the one channel actually streaming ran 187 messages a minute while
+ * the four stragglers ran 0.2 to 1.4. A rate tells those apart; a file mtime
+ * cannot.
+ *
+ * Three answers, and the third is the point: `null` means the recorder has
+ * nothing for this channel and this oracle has no opinion. A channel it is not
+ * watching must never read as offline.
+ */
 export function chatLiveness(chatDir, {
-  freshMs = 180_000, now = () => Date.now(), statFn = statSync,
+  windowMs = 300_000, minPerMin = 10, tailBytes = 262_144,
+  now = () => Date.now(), readTailFn = readTail,
 } = {}) {
   return (channel) => {
     const t = now();
-    let newest = null;
+    let messages = 0;
+    let recorded = false;
+    // Both hours, always: a minute past the hour the current file holds a
+    // minute of chat, and the window reaches back into the one before it.
     for (const ms of [t, t - 3_600_000]) {
-      const d = new Date(ms);
-      const pad = (n) => String(n).padStart(2, '0');
-      // The recorder names these in UTC; frame directories are local. Keep the
-      // two apart: this reads the recorder's files, so it uses the recorder's clock.
-      const hour = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}-${pad(d.getUTCHours())}.jsonl`;
-      try {
-        const { mtimeMs } = statFn(join(chatDir, channel, hour));
-        if (newest === null || mtimeMs > newest) newest = mtimeMs;
-      } catch { /* no file for that hour */ }
+      const tail = readTailFn(join(chatDir, channel, hourFile(ms)), tailBytes);
+      if (tail === null) continue;
+      recorded = true;
+      for (const line of tail.split('\n')) {
+        // A fast path, not a correctness guard: the parse below rejects an
+        // empty line anyway, and every read ends on one.
+        if (line === '') continue;
+        let ts;
+        try { ts = JSON.parse(line).t; } catch { continue; }
+        if (ts > t - windowMs && ts <= t) messages++;
+      }
     }
-    return newest === null ? null : t - newest <= freshMs;
+    if (!recorded) return null;
+    // A channel busy enough to fill `tailBytes` saturates this count, so the
+    // tail has to be big enough that a saturated read still clears the bar --
+    // otherwise truncation turns a flood into a "quiet" verdict. The margin is
+    // wide: a recorded message is around 85 bytes, so 256 KiB holds some 3,000
+    // of them against a threshold of 50, and the busiest channel measured
+    // (187/min) fills under a third of it.
+    return messages >= minPerMin * (windowMs / 60_000);
   };
 }
 
@@ -487,6 +554,7 @@ export class FrameFleet {
   constructor(channels, {
     maxConcurrent = 8, pollMs = 300_000, staggerMs = 3_000,
     offlineBackoffMax = 3_600_000, contestedCooldownMs = 60_000,
+    maxContests = 3,
     isLive = () => null,
     dir = 'data/frames', now = () => Date.now(), ...samplerOpts
   } = {}) {
@@ -496,6 +564,7 @@ export class FrameFleet {
     this.staggerMs = staggerMs;
     this.offlineBackoffMax = offlineBackoffMax;
     this.contestedCooldownMs = contestedCooldownMs;
+    this.maxContests = maxContests;
     this.isLive = isLive;
     this.dir = dir;
     this.now = now;
@@ -507,12 +576,30 @@ export class FrameFleet {
     this.misses = new Map();
     /** When each channel was last asked, so the asking can be made fair. */
     this.probedAt = new Map();
+    /** Consecutive times chat has contradicted yt-dlp, which is capped. */
+    this.contests = new Map();
     this.stopped = false;
   }
 
   /** A broken oracle must not be able to stop the fleet sampling. */
   #live(channel) {
     try { return this.isLive(channel); } catch { return null; }
+  }
+
+  /**
+   * Does chat say this channel is live, and has it earned the benefit of the
+   * doubt? Chat overriding yt-dlp is a bet that yt-dlp is throttled, and the
+   * cap is what settles a bet that keeps losing: after `maxContests` straight
+   * disagreements the oracle is the one that is probably wrong, and the
+   * channel backs off like any other quiet one. Without this the fleet trusts
+   * a threshold to be right, and this way it does not have to be.
+   *
+   * Chat falling quiet clears the count, so a channel really coming back gets
+   * the override again without waiting on a restart.
+   */
+  #trusted(channel) {
+    if (this.#live(channel) !== true) { this.contests.delete(channel); return false; }
+    return (this.contests.get(channel) ?? 0) < this.maxContests;
   }
 
   /**
@@ -532,8 +619,9 @@ export class FrameFleet {
    * the time. Spending a probe on a channel that has been dark for ten hours
    * is how the tail of the list starves.
    */
-  #penalise(channel, { offline, live }) {
-    if (live === true) {
+  #penalise(channel, { offline, trusted }) {
+    if (trusted) {
+      this.contests.set(channel, (this.contests.get(channel) ?? 0) + 1);
       this.cooldown.set(channel, this.now() + this.contestedCooldownMs);
       return 'contested';
     }
@@ -561,7 +649,7 @@ export class FrameFleet {
       // sequence was stall -> restart -> stall -> restart -> "stream ended"
       // for a channel that was still streaming. Chat decides which it was.
       const kind = this.#penalise(channel, {
-        offline: info.offline === true, live: this.#live(channel),
+        offline: info.offline === true, trusted: this.#trusted(channel),
       });
       this.onChannelEnd?.({ channel, ...info, contested: kind === 'contested' });
     };
@@ -592,7 +680,7 @@ export class FrameFleet {
         // if the recorder is still receiving messages, probe now whatever the
         // bet said, which is what keeps a channel going live from waiting out
         // an hour of someone else's backoff.
-        if (this.#live(channel) !== true) continue;
+        if (!this.#trusted(channel)) continue;
         this.cooldown.delete(channel);
         this.misses.delete(channel);
       }
@@ -631,17 +719,21 @@ export class FrameFleet {
           s.start();
           this.active.set(channel, s);
           this.misses.delete(channel);
+          this.contests.delete(channel);
           this.onChannelStart?.({ channel });
         } catch (e) {
           // Three outcomes, reported down three channels. A quiet channel, a
           // channel yt-dlp refused while its chat is still flowing, and capture
           // that cannot work. Reporting them down one is how a fault hides.
           const kind = this.#penalise(channel, {
-            offline: e.offline === true, live: this.#live(channel),
+            offline: e.offline === true, trusted: this.#trusted(channel),
           });
           const reason = String(e.message).slice(0, 160);
           const until = this.cooldown.get(channel);
-          if (kind === 'contested') this.onChannelContested?.({ channel, reason, until });
+          if (kind === 'contested') this.onChannelContested?.({
+            channel, reason, until,
+            attempt: this.contests.get(channel), of: this.maxContests,
+          });
           else if (kind === 'offline') this.onChannelSkip?.({ channel, reason, until });
           else this.onChannelFault?.({ channel, reason });
         }

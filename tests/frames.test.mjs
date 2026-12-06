@@ -403,37 +403,216 @@ test("yt-dlp's duplicated channel prefix is stripped from the reason", () => {
  * ------------------------------------------------------------------------- */
 
 /** A stat() over a map of path -> mtime, so the clock in a test is the test's. */
-function fakeStat(files) {
-  return (path) => {
-    for (const [suffix, mtimeMs] of Object.entries(files)) {
-      if (path.endsWith(suffix)) return { mtimeMs };
+/** Stands in for the recorder's files: suffix -> file contents. */
+function fakeChat(files) {
+  return (path, bytes) => {
+    for (const [suffix, text] of Object.entries(files)) {
+      if (path.endsWith(suffix)) return text.slice(Math.max(0, text.length - bytes));
     }
-    throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
+    return null;
   };
+}
+
+/** `n` messages spread strictly inside the `spanMs` before `t`. */
+function chatLines(t, n, spanMs) {
+  return Array.from({ length: n }, (_, i) => JSON.stringify({
+    t: Math.round(t - spanMs + ((i + 1) * spanMs) / (n + 1)), u: 'u', x: 'hi',
+  })).join('\n') + '\n';
 }
 
 test('chat liveness answers live, quiet, or no opinion -- never guesses', () => {
   const t = Date.UTC(2026, 11, 6, 18, 30, 0);
   const hour = '20261206-18.jsonl';
 
-  const live = chatLiveness('/chat', { now: () => t, statFn: fakeStat({ [hour]: t - 20_000 }) });
-  assert.equal(live('a'), true, 'a message 20s ago is a stream that is up');
+  const live = chatLiveness('/chat', {
+    now: () => t, readTailFn: fakeChat({ [hour]: chatLines(t, 200, 300_000) }),
+  });
+  assert.equal(live('a'), true, '40 messages a minute is a stream that is up');
 
-  const quiet = chatLiveness('/chat', { now: () => t, statFn: fakeStat({ [hour]: t - 600_000 }) });
-  assert.equal(quiet('a'), false, 'ten minutes of silence is not a live stream');
+  const quiet = chatLiveness('/chat', {
+    now: () => t, readTailFn: fakeChat({ [hour]: chatLines(t, 5, 300_000) }),
+  });
+  assert.equal(quiet('a'), false,
+    'a chat room ticking over at 1/min is people talking in an offline channel');
 
-  const absent = chatLiveness('/chat', { now: () => t, statFn: fakeStat({}) });
+  const absent = chatLiveness('/chat', { now: () => t, readTailFn: fakeChat({}) });
   assert.equal(absent('a'), null,
     'a channel the recorder is not watching must read as unknown, not as offline');
 });
 
+test('chat liveness tells a live stream from an idle chat room at the measured rates', () => {
+  // The numbers that exposed the bug, 2026-12-06 23:15 UTC. Freshness alone
+  // called all four of these live; only the first was.
+  const t = Date.UTC(2026, 11, 6, 23, 15, 0);
+  const hour = '20261206-23.jsonl';
+  const answer = (perMin) => chatLiveness('/chat', {
+    now: () => t,
+    readTailFn: fakeChat({ [hour]: chatLines(t, Math.round(perMin * 5), 300_000) }),
+  })('a');
+
+  assert.equal(answer(187), true, 'bratishkinoff, the one channel actually streaming');
+  for (const r of [1.4, 0.6, 0.4, 0.2]) {
+    assert.equal(answer(r), false,
+      `${r}/min was singsing/elajjaz/ohnepixel/cohhcarnage, all confirmed dark`);
+  }
+});
+
+test('chat liveness counts only the window, not the whole file', () => {
+  // A busy hour that stopped 30 minutes ago: 600 messages on disk, none recent.
+  const t = Date.UTC(2026, 11, 6, 18, 55, 0);
+  const isLive = chatLiveness('/chat', {
+    now: () => t,
+    readTailFn: fakeChat({ '20261206-18.jsonl': chatLines(t - 1_800_000, 600, 300_000) }),
+  });
+  assert.equal(isLive('a'), false, 'a stream that ended half an hour ago is not live now');
+});
+
 test('chat liveness reads the previous hour too, so it does not go blind on the hour', () => {
-  // 18:00:30 UTC. This hour's file may not exist yet; last hour's is 40s old.
+  // 18:00:30 UTC. This hour's file holds 30 seconds; the window reaches back.
   const t = Date.UTC(2026, 11, 6, 18, 0, 30);
   const isLive = chatLiveness('/chat', {
-    now: () => t, statFn: fakeStat({ '20261206-17.jsonl': t - 40_000 }),
+    now: () => t, readTailFn: fakeChat({ '20261206-17.jsonl': chatLines(t, 80, 300_000) }),
   });
   assert.equal(isLive('a'), true);
+});
+
+test('chat liveness survives a tail that starts mid-line', () => {
+  const t = Date.UTC(2026, 11, 6, 18, 30, 0);
+  const full = chatLines(t, 200, 300_000);
+  // Cut the file so the read begins part-way through a record, and prove it:
+  // the fragment is not JSON, so it is not counted, and the rest still is.
+  const bytes = 983;
+  const fragment = full.slice(full.length - bytes).split('\n')[0];
+  assert.throws(() => JSON.parse(fragment), 'the read has to start mid-record');
+
+  const whole = full.slice(full.length - bytes).split('\n')
+    .filter((l) => { try { JSON.parse(l); return true; } catch { return false; } });
+  assert.ok(whole.length > 10, 'and to still reach plenty of intact ones');
+
+  // Pin the count exactly, by asking at both sides of it: the intact records
+  // all count, and the fragment is not one of them.
+  const at = (n) => chatLiveness('/chat', {
+    now: () => t, tailBytes: bytes, minPerMin: n / 5,
+    readTailFn: fakeChat({ '20261206-18.jsonl': full }),
+  })('a');
+  assert.equal(at(whole.length), true, 'every intact record in the tail counts');
+  assert.equal(at(whole.length + 1), false, 'and nothing else does');
+});
+
+test('the default tail holds far more messages than the threshold needs', () => {
+  // The constraint truncation creates: if a full tail holds fewer messages
+  // than the threshold asks for, a flood reads as quiet. The default has to
+  // clear it by orders of magnitude, not by five messages.
+  const t = Date.UTC(2026, 11, 6, 18, 30, 0);
+  const flood = chatLines(t, 50_000, 300_000); // ~1.8 MiB, far past any tail
+  const isLive = chatLiveness('/chat', {
+    now: () => t, minPerMin: 500,
+    readTailFn: fakeChat({ '20261206-18.jsonl': flood }),
+  });
+  assert.equal(isLive('a'), true,
+    'one default-sized read must hold 2,500 messages, 50x the real threshold');
+});
+
+test('a channel chat insists on but yt-dlp refuses stops being believed', async () => {
+  // The 2026-12-06 loop: four dark channels whose chat rooms were still
+  // ticking over got a one-minute retry forever, 55 wasted probes. The cap is
+  // what makes being wrong about liveness cost a bounded number of them.
+  let t = 1_000_000;
+  const f = new FrameFleet(['a'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 0, pollMs: 100, offlineBackoffMax: 10_000,
+    contestedCooldownMs: 10, maxContests: 3, now: () => t,
+    spawnFn: fakeSpawner().fn, isLive: () => true,
+    resolve: () => { throw Object.assign(new Error('a: not live'), { offline: true }); },
+  });
+  const kinds = [];
+  f.onChannelContested = () => kinds.push('contested');
+  f.onChannelSkip = () => kinds.push('offline');
+
+  for (let i = 0; i < 5; i++) {
+    f.poll();
+    await sleep(5);
+    t += 20;
+  }
+  assert.deepEqual(kinds, ['contested', 'contested', 'contested', 'offline'],
+    'three disagreements earn the benefit of the doubt; the fourth loses it');
+  // Five polls, four probes: the fifth found a backoff that chat could no
+  // longer unlock. That silence is the whole point of the cap.
+  assert.ok(f.misses.get('a') >= 1, 'once capped it accrues a real backoff like any dark channel');
+  assert.ok(f.cooldown.get('a') - t > 0, 'and is still serving it');
+  f.stop();
+});
+
+test('chat falling quiet clears the contest count, so a real return is not punished', async () => {
+  let t = 1_000_000;
+  let live = true;
+  const f = new FrameFleet(['a'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 0, pollMs: 100, contestedCooldownMs: 10,
+    maxContests: 2, now: () => t, spawnFn: fakeSpawner().fn, isLive: () => live,
+    resolve: () => { throw Object.assign(new Error('a: not live'), { offline: true }); },
+  });
+  const kinds = [];
+  f.onChannelContested = () => kinds.push('contested');
+  f.onChannelSkip = () => kinds.push('offline');
+
+  for (const nowLive of [true, true, false, true, true]) {
+    live = nowLive;
+    f.poll();
+    await sleep(5);
+    t += 20;
+  }
+  assert.deepEqual(kinds,
+    ['contested', 'contested', 'offline', 'contested', 'contested'],
+    'the count is consecutive disagreements, not a lifetime tally');
+  f.stop();
+});
+
+test('a capped channel is no longer let out of its backoff by chat', async () => {
+  let t = 1_000_000;
+  const f = new FrameFleet(['a'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 0, pollMs: 1_000, offlineBackoffMax: 100_000,
+    contestedCooldownMs: 10, maxContests: 1, now: () => t,
+    spawnFn: fakeSpawner().fn, isLive: () => true,
+    resolve: () => { throw Object.assign(new Error('a: not live'), { offline: true }); },
+  });
+  let probes = 0;
+  f.onChannelContested = () => { probes++; };
+  f.onChannelSkip = () => { probes++; };
+
+  f.poll(); await sleep(5); t += 20;   // contested, 10ms cooldown
+  f.poll(); await sleep(5);            // capped: backs off 1s as offline
+  assert.equal(probes, 2);
+  const until = f.cooldown.get('a');
+  assert.ok(until - t > 500, 'the cap has to buy a real wait, not another minute');
+
+  t += 100;
+  f.poll(); await sleep(5);
+  assert.equal(probes, 2,
+    'chat still says live, and that no longer releases it: inside its own backoff');
+  assert.ok(t < until, 'and the wait is genuinely not over');
+  f.stop();
+});
+
+test('a successful start forgets the contests, not just the misses', async () => {
+  let fails = true;
+  const { fn } = fakeSpawner();
+  const f = new FrameFleet(['a'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 0, pollMs: 20, contestedCooldownMs: 1,
+    maxContests: 5, spawnFn: fn, isLive: () => true,
+    resolve: () => {
+      if (fails) throw Object.assign(new Error('a: not live'), { offline: true });
+      return 'm';
+    },
+  });
+  f.poll();
+  await sleep(10);
+  assert.equal(f.contests.get('a'), 1, 'one disagreement on the books');
+
+  fails = false;
+  f.poll();
+  await sleep(10);
+  assert.equal(f.contests.get('a'), undefined,
+    'the stream came back, so the oracle was right all along');
+  f.stop();
 });
 
 test('a resolve failure while chat is live is contested, not offline', async () => {
