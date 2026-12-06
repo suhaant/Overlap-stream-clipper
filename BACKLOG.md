@@ -106,3 +106,14 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
       which does not touch the sampler. Suspects: the rendition
       `worst[height>=360]` picks for this channel, or contention now that five
       ffmpeg processes run instead of two. Measure before guessing.
+
+- **A big channel's chat stays hot after the stream ends, and the rate oracle
+  cannot tell that from live.** Measured 2026-12-06: `bratishkinoff` ended its
+  broadcast around 23:26 UTC, kept running 187 messages a minute afterwards,
+  and yt-dlp refused it twice on a direct retry. The contest cap bounds the
+  cost to three probes, which is why it exists, but the oracle itself is still
+  guessing in the one case where chat is loudest. A fix that would actually
+  know: the recorder sees Twitch's own `ROOMSTATE`/host messages and a stream's
+  end is visible in the drop-off shape, so the oracle could compare the last
+  minute against the five before it rather than against a flat threshold.
+  Measure the shape on a few known endings before writing it.

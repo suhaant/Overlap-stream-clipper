@@ -233,7 +233,7 @@ measured across all ticks it is ~4,500.
 ## Reproducing
 
 ```bash
-npm test                 # 256 tests
+npm test                 # 266 tests
 npm run build-dataset    # chat + labels -> feature rows
 npm run evaluate         # the table above
 npm run train            # fit and calibrate the live detector
@@ -297,6 +297,41 @@ file and the fleet believes that over yt-dlp. A channel whose chat is flowing
 is contested rather than offline — a minute's retry, and its own line in the
 log. This is the offline-versus-fault split from `looksOffline` extended to the
 case where the resolver itself is the unreliable witness.
+
+**What that oracle got wrong, measured the same evening.** Asking whether the
+recorder had written in the last three minutes is not the same question as
+asking whether the stream is up. A Twitch chat room stays open after the
+broadcast ends and an active community keeps talking in it, so a channel at one
+message every forty seconds read as live. Four dark channels — `singsing`,
+`elajjaz`, `ohnepixel`, `cohhcarnage`, each confirmed dark by a direct
+`yt-dlp -g` — sat in a one-minute retry loop, 55 wasted probes against the API
+whose throttling started all this.
+
+The real data separates by two orders of magnitude, so a rate settles it where
+an mtime cannot:
+
+| channel | msgs/min | streaming |
+| --- | --- | --- |
+| `bratishkinoff` | 187.0 | yes |
+| `singsing` | 1.4 | no |
+| `elajjaz` | 0.6 | no |
+| `ohnepixel` | 0.4 | no |
+| `cohhcarnage` | 0.2 | no |
+| 20 others | 0.0 | no |
+
+So the oracle counts messages in a five-minute window and wants 10 a minute,
+reading the tail of the file rather than its mtime. The threshold is the kind of
+number that is wrong somewhere, though, so the fleet no longer depends on it
+being right: three consecutive disagreements with yt-dlp and the channel stops
+being believed and backs off like any other quiet one. Chat falling quiet clears
+the count, so a stream genuinely returning is not punished for the argument.
+Against the live data the new oracle calls exactly one channel live, and it is
+the one with frames.
+
+That 1-of-8-slots reading is also the correct one, which is worth saying because
+the 5 of 8 recorded above is not a steady state — it was peak hours. At 23:15
+UTC on a Sunday, with a channel list this EU- and RU-heavy, 24 dark channels is
+just night.
 
 The remaining loss is not software. The laptop was asleep for 18.7 of those
 34.8 hours, in 77 gaps, the longest 93 minutes. Each wake makes every sampler
