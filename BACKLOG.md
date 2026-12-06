@@ -99,3 +99,10 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
       93 min, measured 2026-12-06). A launchd agent does not fix this; only
       `caffeinate` or a machine that stays awake does. Worth deciding before
       the next multi-day collection run, since the footage is perishable.
+- [ ] `gotaga` captures in bursts: about 5 frames, then ffmpeg goes quiet and
+      the watchdog kills it at 62s, repeatedly — roughly a 30% duty cycle, with
+      chat confirming the stream is up. New as of 2026-12-06 (1 stall in the
+      previous 35 hours, 3 in 15 minutes) and not explained by the fleet change,
+      which does not touch the sampler. Suspects: the rendition
+      `worst[height>=360]` picks for this channel, or contention now that five
+      ffmpeg processes run instead of two. Measure before guessing.
