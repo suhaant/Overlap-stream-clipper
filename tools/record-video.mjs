@@ -102,8 +102,13 @@ fleet.onChannelSkip = ({ channel, reason, until }) => console.log(
  * is the case that was silently costing capture, and if it starts dominating
  * the log then yt-dlp, not the fleet, is what needs attention.
  */
-fleet.onChannelContested = ({ channel }) => console.log(
-  `[${channel}] yt-dlp says offline but chat is live -- retrying in 1m`);
+// "busy", not "live": an offline Twitch chat room stays open and keeps
+// talking, which is exactly the mistake this used to make. And "next poll",
+// not "in 1m": the short cooldown only makes it eligible again: the asking
+// still happens on the poll interval.
+fleet.onChannelContested = ({ channel, attempt, of }) => console.log(
+  `[${channel}] chat is busy but yt-dlp refuses (${attempt}/${of})`
+  + ' -- asking again next poll');
 /**
  * A fault is not a quiet night and must not read like one.
  *
@@ -115,7 +120,7 @@ fleet.onChannelContested = ({ channel }) => console.log(
 fleet.onChannelFault = ({ channel, reason }) => console.error(`[${channel}] CANNOT CAPTURE: ${reason}`);
 fleet.onChannelEnd = ({ channel, offline, gaveUp, contested }) => console.log(
   contested
-    ? `[${channel}] dropped out but chat is live -- retrying in 1m`
+    ? `[${channel}] dropped out while chat is busy -- asking again next poll`
     : `[${channel}] stopped${offline ? ' (stream ended)' : ''}${gaveUp && !offline ? ` -- ${gaveUp}` : ''}`);
 fleet.onRestart = ({ channel, attempt, expired }) => console.log(
   `[${channel}] restarted (attempt ${attempt}${expired ? ', expired token' : ''})`);
