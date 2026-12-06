@@ -1,0 +1,262 @@
+import { readFile as fsReadFile, stat as fsStat } from 'node:fs/promises';
+import { list, markPosted, setState } from './queue.mjs';
+
+/**
+ * THE POSTING STAGE: approved clips in the queue -> YouTube Shorts.
+ *
+ * This is the last verb in watch -> when -> edit -> post. It is built to be
+ * hard to misuse, because the detector's measured precision (~40% against the
+ * clip button on a held-out channel) means an unreviewed pipeline would put
+ * three bad clips on a real account for every two good ones. So:
+ *
+ *   - Only `approved` rows are ever uploaded. A person decides; this executes.
+ *   - Uploads land PRIVATE unless the caller asks otherwise. Flipping a video
+ *     public is one click in Studio; un-publishing one that was seen is not.
+ *   - The batch stops at the first quota error instead of burning through the
+ *     rest, because every remaining upload would fail the same way.
+ *
+ * WHY YOUTUBE FIRST. It is the one short-form platform whose upload API is
+ * open to an individual developer: an OAuth refresh token and nothing else.
+ * TikTok's Content Posting API needs an app audit before it will publish
+ * anything but private drafts, and Reels needs a Business account and a
+ * public media URL. Adding either later is one more object with the same
+ * `upload(clip)` shape as the one below; nothing here is YouTube-specific
+ * except that object.
+ *
+ * WHY A SEAM. Credentials do not exist where this was written, and an upload
+ * that has never run is the worst kind of untested code: it fails on the first
+ * real clip, in front of the account it was meant to feed. `fetchImpl` and
+ * `readFile` are injected so the whole protocol -- token refresh, resumable
+ * session, byte upload, the 401 and quota paths -- runs in tests against a
+ * fake. What a fake cannot prove is that Google's real responses match it;
+ * that is the one thing the first live run has to check (see BACKLOG).
+ */
+
+const TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const UPLOAD_URL = 'https://www.googleapis.com/upload/youtube/v3/videos';
+
+/** Shorts are classified by the platform from shape; the title tag is a hint, not a switch. */
+const SHORTS_TAG = '#Shorts';
+/** YouTube rejects titles over 100 characters, and the tag has to survive truncation. */
+const TITLE_MAX = 100;
+/** Category 20 is Gaming. */
+const CATEGORY_GAMING = '20';
+
+/**
+ * Read credentials at call time, like twitch-api.mjs, so a process that never
+ * uploads (a test, `npm run post` in dry-run) does not need them.
+ */
+export function youtubeCredentials(env = process.env) {
+  const clientId = env.YOUTUBE_CLIENT_ID;
+  const clientSecret = env.YOUTUBE_CLIENT_SECRET;
+  const refreshToken = env.YOUTUBE_REFRESH_TOKEN;
+  const missing = [
+    ['YOUTUBE_CLIENT_ID', clientId], ['YOUTUBE_CLIENT_SECRET', clientSecret],
+    ['YOUTUBE_REFRESH_TOKEN', refreshToken],
+  ].filter(([, v]) => !v).map(([k]) => k);
+  if (missing.length) {
+    throw new Error(
+      `${missing.join(', ')} must be set. Create an OAuth client in Google Cloud ` +
+      'Console, authorise the youtube.upload scope once, and keep the refresh token.',
+    );
+  }
+  return { clientId, clientSecret, refreshToken };
+}
+
+/** Truncate on a word boundary where there is one, never mid-surrogate-pair. */
+function clamp(text, max) {
+  const chars = [...text];
+  if (chars.length <= max) return text;
+  const cut = chars.slice(0, max - 1).join('');
+  const space = cut.lastIndexOf(' ');
+  return (space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd() + '…';
+}
+
+/**
+ * Title and description for a queue row.
+ *
+ * The title is the `hook` the caption already carries, so the clip and its
+ * title say the same thing. The #Shorts tag is reserved room, trimmed from the
+ * hook rather than from the tag: a long hook losing its tail is cosmetic, a
+ * title that loses the tag is a Short that may not be filed as one.
+ */
+export function buildMetadata(row, { privacy = 'private' } = {}) {
+  if (!['private', 'unlisted', 'public'].includes(privacy)) {
+    throw new Error(`unknown privacy: ${privacy}`);
+  }
+  const hook = (row.hook || 'chat erupted at this moment').replace(/\s+/g, ' ').trim();
+  const title = `${clamp(hook, TITLE_MAX - SHORTS_TAG.length - 1)} ${SHORTS_TAG}`;
+  const lines = [];
+  if (row.channel) lines.push(`From ${row.channel}'s stream.`);
+  // Attribution is the part of this that is not optional: the footage is the
+  // streamer's, and a description that does not say so is the repost the
+  // README's rights section warns about.
+  if (row.channel) lines.push(`Watch live: https://www.twitch.tv/${row.channel}`);
+  lines.push('', 'Clipped automatically from live chat reaction.');
+  return {
+    snippet: { title, description: lines.join('\n'), categoryId: CATEGORY_GAMING },
+    status: {
+      privacyStatus: privacy,
+      // Mandatory declaration. Gaming footage is not made for kids, and
+      // leaving it unset makes the API reject or default it inconsistently.
+      selfDeclaredMadeForKids: false,
+    },
+  };
+}
+
+/** Error carrying whether retrying later could help, so the batch loop can decide. */
+class PostError extends Error {
+  constructor(message, { quota = false, auth = false } = {}) {
+    super(message);
+    this.quota = quota;
+    this.auth = auth;
+  }
+}
+
+/**
+ * A YouTube Shorts uploader. `upload(clip)` resolves `{ id, url }` or throws.
+ *
+ * Uses the resumable protocol even for small files: it is the only one that
+ * takes metadata and bytes as separate requests, so a failure on the byte
+ * request cannot half-create a video with no title.
+ */
+export function youtubePoster({
+  credentials = youtubeCredentials,
+  fetchImpl = fetch,
+  readFile = fsReadFile,
+  privacy = 'private',
+  now = Date.now,
+} = {}) {
+  let token = null;   // { value, expiresAt }
+
+  async function accessToken({ force = false } = {}) {
+    if (!force && token && now() < token.expiresAt - 60_000) return token.value;
+    const { clientId, clientSecret, refreshToken } = credentials();
+    const res = await fetchImpl(TOKEN_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId, client_secret: clientSecret,
+        refresh_token: refreshToken, grant_type: 'refresh_token',
+      }),
+    });
+    // The body is not echoed: an OAuth error can quote the client id, and
+    // this message goes to a log and into the queue's note field.
+    if (!res.ok) throw new PostError(`youtube token refresh failed: ${res.status}`, { auth: true });
+    const json = await res.json();
+    if (!json.access_token) throw new PostError('youtube token response had no access_token', { auth: true });
+    token = { value: json.access_token, expiresAt: now() + (Number(json.expires_in) || 3600) * 1000 };
+    return token.value;
+  }
+
+  /** One authorised request; a 401 mints a fresh token and retries exactly once. */
+  async function authed(url, init) {
+    for (let attempt = 0; ; attempt++) {
+      const t = await accessToken({ force: attempt > 0 });
+      const res = await fetchImpl(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${t}` } });
+      if (res.status === 401 && attempt === 0) continue;
+      return res;
+    }
+  }
+
+  async function fail(res, what) {
+    let reason = '';
+    try { reason = (await res.json())?.error?.errors?.[0]?.reason ?? ''; } catch { /* non-JSON body */ }
+    // quotaExceeded and uploadLimitExceeded both mean "stop for the day": the
+    // default quota is a few uploads, and the rest of a batch would burn
+    // requests to learn the same thing.
+    const quota = /quota|uploadLimit|rateLimit/i.test(reason);
+    return new PostError(`youtube ${what} failed: ${res.status}${reason ? ` ${reason}` : ''}`,
+      { quota, auth: res.status === 401 });
+  }
+
+  return {
+    platform: 'youtube',
+    async upload(clip) {
+      const bytes = await readFile(clip.path);
+      const meta = buildMetadata(clip.row ?? {}, { privacy });
+
+      const init = await authed(`${UPLOAD_URL}?uploadType=resumable&part=snippet,status`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json; charset=UTF-8',
+          'x-upload-content-type': 'video/mp4',
+          'x-upload-content-length': String(bytes.length),
+        },
+        body: JSON.stringify(meta),
+      });
+      if (!init.ok) throw await fail(init, 'upload session');
+      const session = init.headers.get('location');
+      if (!session) throw new PostError('youtube upload session returned no Location');
+
+      // The session URL is pre-authorised and carries its own credentials, but
+      // sending the bearer token is harmless and some proxies require it.
+      const put = await authed(session, {
+        method: 'PUT',
+        headers: { 'content-type': 'video/mp4', 'content-length': String(bytes.length) },
+        body: bytes,
+      });
+      if (!put.ok) throw await fail(put, 'upload');
+      const json = await put.json();
+      if (!json.id) throw new PostError('youtube upload response had no video id');
+      return { id: json.id, url: `https://youtube.com/shorts/${json.id}` };
+    },
+  };
+}
+
+/**
+ * Upload every approved clip. Never throws for one bad clip.
+ *
+ * Returns a result per attempted row. With `dryRun` nothing is read, sent or
+ * written to the queue; it reports what WOULD go, which is the only mode the
+ * CLI runs in unless told otherwise.
+ *
+ * THE DANGEROUS WINDOW is between the upload succeeding and markPosted
+ * landing. If that write fails the video is live and the queue says
+ * `approved`, so the next run would upload it again. The url is therefore
+ * put in the thrown error and returned in the result, and the loop stops
+ * rather than carrying on with a queue it can no longer trust.
+ */
+export async function postApproved({
+  poster, queuePath, dryRun = true, limit = Infinity,
+  stat = fsStat, log = () => {},
+} = {}) {
+  if (!poster && !dryRun) throw new Error('postApproved needs a poster');
+  const results = [];
+  for (const row of list({ state: 'approved' }, queuePath)) {
+    if (results.filter(r => r.status !== 'skipped').length >= limit) break;
+
+    // A missing file is not a failure of the platform and retrying cannot fix
+    // it, so it is skipped loudly rather than marked failed against the poster.
+    let size = 0;
+    try { size = row.clipPath ? (await stat(row.clipPath)).size : 0; } catch { /* size stays 0 */ }
+    if (!size) {
+      results.push({ id: row.id, status: 'skipped', reason: row.clipPath ? 'file missing or empty' : 'no clipPath' });
+      log(`skip ${row.id}: ${results.at(-1).reason}`);
+      continue;
+    }
+    if (dryRun) { results.push({ id: row.id, status: 'dry-run', bytes: size }); continue; }
+
+    let out;
+    try {
+      out = await poster.upload({ path: row.clipPath, row });
+    } catch (e) {
+      // `failed` is not terminal, so a person can re-approve after fixing the cause.
+      setState(row.id, 'failed', { note: e.message.slice(0, 200), platform: poster.platform }, queuePath);
+      results.push({ id: row.id, status: 'failed', error: e.message, quota: !!e.quota });
+      log(`failed ${row.id}: ${e.message}`);
+      if (e.quota || e.auth) break;   // every later clip would fail identically
+      continue;
+    }
+    try {
+      markPosted(row.id, { platform: poster.platform, url: out.url }, queuePath);
+    } catch (e) {
+      results.push({ id: row.id, status: 'posted-unrecorded', url: out.url });
+      throw new Error(`${row.id} IS LIVE at ${out.url} but the queue could not record it (${e.message}); ` +
+        'mark it posted by hand before running again or it will upload twice');
+    }
+    results.push({ id: row.id, status: 'posted', url: out.url });
+    log(`posted ${row.id} -> ${out.url}`);
+  }
+  return results;
+}

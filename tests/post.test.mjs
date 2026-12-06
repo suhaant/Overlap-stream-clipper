@@ -1,0 +1,187 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { enqueue, approve, readQueue, setState } from '../src/queue.mjs';
+import { youtubePoster, youtubeCredentials, buildMetadata, postApproved } from '../src/post.mjs';
+
+/**
+ * The upload protocol, driven against a fake Google. These prove the code does
+ * what the documented protocol says; they cannot prove Google still says it.
+ */
+const CREDS = () => ({ clientId: 'id', clientSecret: 'secret', refreshToken: 'refresh' });
+const json = (body, status = 200, headers = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+
+/** A fake YouTube. `script` can override any step by returning a Response. */
+function fakeGoogle(script = {}) {
+  const calls = [];
+  let n = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    calls.push({ url: u, init });
+    const step = u.includes('oauth2') ? 'token' : u.includes('uploadType=resumable') ? 'init' : 'put';
+    const over = script[step]?.(calls.filter(c => c.url === u).length, init);
+    if (over) return over;
+    if (step === 'token') return json({ access_token: `tok${++n}`, expires_in: 3600 });
+    if (step === 'init') return new Response('', { status: 200, headers: { location: 'https://up.example/session1' } });
+    return json({ id: 'vid123' });
+  };
+  return { fetchImpl, calls };
+}
+
+const setup = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'post-'));
+  const q = join(dir, 'q.jsonl');
+  const mk = (peakAt, over = {}) => {
+    const clipPath = join(dir, `${peakAt}.mp4`);
+    writeFileSync(clipPath, Buffer.from('fakemp4bytes'));
+    const { id } = enqueue({ channel: 'ohnepixel', peakAt, clipPath, hook: 'chat went crazy at this', ...over }, q);
+    return id;
+  };
+  return { dir, q, mk };
+};
+
+test('metadata: hook becomes the title, #Shorts always survives, default is private', () => {
+  const m = buildMetadata({ channel: 'lacy', hook: 'x'.repeat(300) });
+  assert.ok(m.snippet.title.length <= 100);
+  assert.ok(m.snippet.title.endsWith('#Shorts'), 'a long hook is trimmed, never the tag');
+  assert.equal(m.status.privacyStatus, 'private');
+  assert.equal(m.status.selfDeclaredMadeForKids, false);
+  assert.match(m.snippet.description, /twitch\.tv\/lacy/, 'the streamer is credited');
+  assert.throws(() => buildMetadata({}, { privacy: 'everyone' }), /unknown privacy/);
+  assert.match(buildMetadata({}).snippet.title, /^chat erupted/, 'a row with no hook still gets a title');
+});
+
+test('credentials name every missing variable and are read lazily', () => {
+  assert.throws(() => youtubeCredentials({ YOUTUBE_CLIENT_ID: 'a' }), /YOUTUBE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN/);
+  assert.doesNotThrow(() => youtubePoster());   // constructing needs no credentials
+});
+
+test('upload: refresh token, open resumable session with metadata, then send the bytes', async () => {
+  const g = fakeGoogle();
+  const p = youtubePoster({ fetchImpl: g.fetchImpl, credentials: CREDS, readFile: async () => Buffer.from('12345') });
+  const out = await p.upload({ path: 'x.mp4', row: { channel: 'lacy', hook: 'wow' } });
+  assert.deepEqual(out, { id: 'vid123', url: 'https://youtube.com/shorts/vid123' });
+  const [tok, init, put] = g.calls;
+  assert.match(String(tok.init.body), /grant_type=refresh_token/);
+  assert.equal(init.init.headers.authorization, 'Bearer tok1');
+  assert.equal(init.init.headers['x-upload-content-length'], '5');
+  assert.equal(JSON.parse(init.init.body).snippet.title, 'wow #Shorts');
+  assert.equal(put.url, 'https://up.example/session1');
+  assert.equal(put.init.body.length, 5);
+});
+
+test('a 401 mints a fresh token and retries once, not forever', async () => {
+  const g = fakeGoogle({ init: (n) => (n === 1 ? new Response('', { status: 401 }) : null) });
+  const p = youtubePoster({ fetchImpl: g.fetchImpl, credentials: CREDS, readFile: async () => Buffer.from('a') });
+  await p.upload({ path: 'x', row: {} });
+  assert.equal(g.calls.filter(c => c.url.includes('oauth2')).length, 2);
+  assert.equal(g.calls.filter(c => c.url.includes('resumable')).at(-1).init.headers.authorization, 'Bearer tok2');
+
+  const always = fakeGoogle({ init: () => new Response('', { status: 401 }) });
+  const p2 = youtubePoster({ fetchImpl: always.fetchImpl, credentials: CREDS, readFile: async () => Buffer.from('a') });
+  await assert.rejects(p2.upload({ path: 'x', row: {} }), /401/);
+  assert.equal(always.calls.filter(c => c.url.includes('resumable')).length, 2, 'one retry, then give up');
+});
+
+test('the token is reused until near expiry', async () => {
+  let t = 0;
+  const g = fakeGoogle();
+  const p = youtubePoster({ fetchImpl: g.fetchImpl, credentials: CREDS, readFile: async () => Buffer.from('a'), now: () => t });
+  await p.upload({ path: 'x', row: {} });
+  await p.upload({ path: 'x', row: {} });
+  assert.equal(g.calls.filter(c => c.url.includes('oauth2')).length, 1);
+  t = 3_600_000;
+  await p.upload({ path: 'x', row: {} });
+  assert.equal(g.calls.filter(c => c.url.includes('oauth2')).length, 2);
+});
+
+test('a failed token refresh does not leak the response body', async () => {
+  const g = fakeGoogle({ token: () => json({ error: 'invalid_client', client_id: 'SECRET-ID' }, 400) });
+  const p = youtubePoster({ fetchImpl: g.fetchImpl, credentials: CREDS, readFile: async () => Buffer.from('a') });
+  await assert.rejects(p.upload({ path: 'x', row: {} }), (e) => /400/.test(e.message) && !/SECRET-ID/.test(e.message));
+});
+
+test('postApproved uploads only approved clips and records the url', async () => {
+  const { q, mk } = setup();
+  const a = mk(1), b = mk(2), c = mk(3);
+  approve(a, undefined, q); approve(c, undefined, q);   // b stays pending
+  const g = fakeGoogle();
+  const poster = youtubePoster({ fetchImpl: g.fetchImpl, credentials: CREDS });
+  const res = await postApproved({ poster, queuePath: q, dryRun: false });
+  assert.deepEqual(res.map(r => [r.id, r.status]), [[a, 'posted'], [c, 'posted']]);
+  const rows = readQueue(q);
+  assert.equal(rows.get(a).state, 'posted');
+  assert.equal(rows.get(a).platform, 'youtube');
+  assert.equal(rows.get(a).url, 'https://youtube.com/shorts/vid123');
+  assert.equal(rows.get(b).state, 'pending', 'an unreviewed clip is never uploaded');
+  // And a second run has nothing to do: posted is terminal.
+  assert.deepEqual(await postApproved({ poster, queuePath: q, dryRun: false }), []);
+});
+
+test('dry run touches nothing: no request, no state change', async () => {
+  const { q, mk } = setup();
+  const a = mk(1); approve(a, undefined, q);
+  const res = await postApproved({ queuePath: q });   // dryRun defaults on, no poster needed
+  assert.deepEqual(res.map(r => r.status), ['dry-run']);
+  assert.equal(readQueue(q).get(a).state, 'approved');
+});
+
+test('a missing clip file is skipped, not marked failed, and does not stop the batch', async () => {
+  const { q, mk } = setup();
+  const a = mk(1, { clipPath: '/nonexistent/gone.mp4' }), b = mk(2);
+  approve(a, undefined, q); approve(b, undefined, q);
+  const poster = youtubePoster({ fetchImpl: fakeGoogle().fetchImpl, credentials: CREDS });
+  const res = await postApproved({ poster, queuePath: q, dryRun: false });
+  assert.deepEqual(res.map(r => r.status), ['skipped', 'posted']);
+  assert.equal(readQueue(q).get(a).state, 'approved', 'still approved: the file may be restored');
+});
+
+test('a quota error fails that clip and stops the batch', async () => {
+  const { q, mk } = setup();
+  const ids = [mk(1), mk(2), mk(3)];
+  ids.forEach(i => approve(i, undefined, q));
+  const g = fakeGoogle({ init: () => json({ error: { errors: [{ reason: 'quotaExceeded' }] } }, 403) });
+  const poster = youtubePoster({ fetchImpl: g.fetchImpl, credentials: CREDS });
+  const res = await postApproved({ poster, queuePath: q, dryRun: false });
+  assert.equal(res.length, 1, 'the other two were not attempted');
+  assert.equal(res[0].quota, true);
+  const rows = readQueue(q);
+  assert.equal(rows.get(ids[0]).state, 'failed');
+  assert.match(rows.get(ids[0]).note, /quotaExceeded/);
+  assert.equal(rows.get(ids[1]).state, 'approved');
+  // Not terminal: a person can approve it again once the quota resets.
+  assert.doesNotThrow(() => approve(ids[0], 'retry', q));
+});
+
+test('an ordinary failure fails that clip and carries on', async () => {
+  const { q, mk } = setup();
+  const a = mk(1), b = mk(2);
+  approve(a, undefined, q); approve(b, undefined, q);
+  const g = fakeGoogle({ put: (n) => (n === 1 ? json({}, 500) : null) });
+  const res = await postApproved({ poster: youtubePoster({ fetchImpl: g.fetchImpl, credentials: CREDS }), queuePath: q, dryRun: false });
+  assert.deepEqual(res.map(r => r.status), ['failed', 'posted']);
+});
+
+test('limit caps uploads, and skipped rows do not use it up', async () => {
+  const { q, mk } = setup();
+  const gone = mk(1, { clipPath: '/nonexistent' }), a = mk(2), b = mk(3);
+  [gone, a, b].forEach(i => approve(i, undefined, q));
+  const poster = youtubePoster({ fetchImpl: fakeGoogle().fetchImpl, credentials: CREDS });
+  const res = await postApproved({ poster, queuePath: q, dryRun: false, limit: 1 });
+  assert.deepEqual(res.map(r => r.status), ['skipped', 'posted']);
+});
+
+test('if the queue cannot record a live upload, say so loudly and stop', async () => {
+  const { q, mk } = setup();
+  const a = mk(1); approve(a, undefined, q);
+  // The poster itself moves the row to a final state mid-upload, so the
+  // markPosted that follows throws. That is the double-upload hazard.
+  const poster = {
+    platform: 'youtube',
+    upload: async () => { setState(a, 'posted', { platform: 'youtube', url: 'u' }, q); return { id: 'v', url: 'https://youtube.com/shorts/v' }; },
+  };
+  await assert.rejects(postApproved({ poster, queuePath: q, dryRun: false }), /IS LIVE at https:\/\/youtube\.com\/shorts\/v/);
+});
