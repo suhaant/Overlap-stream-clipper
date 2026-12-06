@@ -429,6 +429,46 @@ export class FrameSampler {
 }
 
 /**
+ * Is the chat recorder still receiving messages for this channel?
+ *
+ * This exists because yt-dlp's offline verdict cannot be trusted. It reports a
+ * throttled, timed-out or otherwise failed metadata request with the same
+ * sentence as a channel that genuinely is not streaming -- "The channel is not
+ * currently live" -- so `looksOffline` matching that wording is right about the
+ * words and can still be wrong about the fact. Measured on 2026-12-06: five of
+ * the six live channels the fleet had just filed as offline resolved on the
+ * next attempt.
+ *
+ * The chat recorder already knows the answer. It writes one JSONL file per
+ * channel-hour, so a fresh mtime on the current or previous hour's file is
+ * evidence the stream is up that costs two stat() calls and no network.
+ *
+ * Returns true (chat is flowing), false (a file exists but has gone quiet) or
+ * null (nothing recorded for this channel, so no opinion). Null matters: a
+ * channel the recorder is not watching must not be read as offline.
+ */
+export function chatLiveness(chatDir, {
+  freshMs = 180_000, now = () => Date.now(), statFn = statSync,
+} = {}) {
+  return (channel) => {
+    const t = now();
+    let newest = null;
+    for (const ms of [t, t - 3_600_000]) {
+      const d = new Date(ms);
+      const pad = (n) => String(n).padStart(2, '0');
+      // The recorder names these in UTC; frame directories are local. Keep the
+      // two apart: this reads the recorder's files, so it uses the recorder's clock.
+      const hour = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}-${pad(d.getUTCHours())}.jsonl`;
+      try {
+        const { mtimeMs } = statFn(join(chatDir, channel, hour));
+        if (newest === null || mtimeMs > newest) newest = mtimeMs;
+      } catch { /* no file for that hour */ }
+    }
+    return newest === null ? null : t - newest <= freshMs;
+  };
+}
+
+/**
  * Keep up to `maxConcurrent` channels sampling, picking up streams as they go
  * live and letting go of them when they end.
  *
@@ -441,23 +481,72 @@ export class FrameSampler {
  *
  * Priority is list order, so channels.json order decides who gets a slot.
  * Ranking by historical press count would be better and is in the backlog.
+ * Order is kept deliberately rather than rotated: a channel that is dark gets
+ * a longer and longer wait instead of a turn, which frees the probe budget
+ * without giving position 25 the same claim on a slot as position 1.
  */
 export class FrameFleet {
   constructor(channels, {
     maxConcurrent = 8, pollMs = 300_000, staggerMs = 3_000,
+    offlineBackoffMax = 3_600_000, contestedCooldownMs = 60_000,
+    isLive = () => null,
     dir = 'data/frames', now = () => Date.now(), ...samplerOpts
   } = {}) {
     this.channels = [...channels];
     this.maxConcurrent = maxConcurrent;
     this.pollMs = pollMs;
     this.staggerMs = staggerMs;
+    this.offlineBackoffMax = offlineBackoffMax;
+    this.contestedCooldownMs = contestedCooldownMs;
+    this.isLive = isLive;
     this.dir = dir;
     this.now = now;
     this.samplerOpts = samplerOpts;
     this.active = new Map();
     /** Channels that resolved as offline, and when to try them again. */
     this.cooldown = new Map();
+    /** Consecutive offline verdicts per channel, which lengthen the wait. */
+    this.misses = new Map();
     this.stopped = false;
+  }
+
+  /** A broken oracle must not be able to stop the fleet sampling. */
+  #live(channel) {
+    try { return this.isLive(channel); } catch { return null; }
+  }
+
+  /**
+   * How long to leave a channel alone after a failed resolve.
+   *
+   * Three outcomes, because they are three different things. A channel whose
+   * chat is still flowing is *contested*, not offline, and gets a short retry.
+   * A resolve that failed for a reason we recognise as a fault keeps the old
+   * flat wait, since retrying fast will not fix a broken yt-dlp. A channel
+   * that keeps saying offline is probably telling the truth, so it doubles its
+   * wait up to `offlineBackoffMax`.
+   *
+   * The backoff is the fix for a measured bug, not tidiness. With a flat
+   * five-minute cooldown, the offline channels at the head of channels.json
+   * were re-probed every poll and consumed every free slot, so positions 17-25
+   * were never attempted once in 35 hours of running -- three of them live at
+   * the time. Spending a probe on a channel that has been dark for ten hours
+   * is how the tail of the list starves.
+   */
+  #penalise(channel, { offline, live }) {
+    if (live === true) {
+      this.cooldown.set(channel, this.now() + this.contestedCooldownMs);
+      return 'contested';
+    }
+    if (!offline) {
+      this.misses.delete(channel);
+      this.cooldown.set(channel, this.now() + this.pollMs);
+      return 'fault';
+    }
+    const n = (this.misses.get(channel) ?? 0) + 1;
+    this.misses.set(channel, n);
+    const wait = Math.min(this.pollMs * 2 ** (n - 1), this.offlineBackoffMax);
+    this.cooldown.set(channel, this.now() + wait);
+    return 'offline';
   }
 
   #make(channel) {
@@ -466,9 +555,15 @@ export class FrameFleet {
     });
     s.onExit = (info) => {
       this.active.delete(channel);
-      // An ended broadcast is the common case and is not worth an alarm.
-      this.onChannelEnd?.({ channel, ...info });
-      this.cooldown.set(channel, this.now() + this.pollMs);
+      // An ended broadcast is the common case and is not worth an alarm. But
+      // the sampler reaches here whenever its re-resolve failed, and after a
+      // laptop sleep that failure is routine and transient: the observed
+      // sequence was stall -> restart -> stall -> restart -> "stream ended"
+      // for a channel that was still streaming. Chat decides which it was.
+      const kind = this.#penalise(channel, {
+        offline: info.offline === true, live: this.#live(channel),
+      });
+      this.onChannelEnd?.({ channel, ...info, contested: kind === 'contested' });
     };
     s.onRestart = (info) => this.onRestart?.({ channel, ...info });
     s.onStall = (info) => this.onStall?.({ channel, ...info });
@@ -491,7 +586,15 @@ export class FrameFleet {
       if (this.active.size + started.length >= this.maxConcurrent) break;
       if (this.active.has(channel)) continue;
       const until = this.cooldown.get(channel);
-      if (until !== undefined && this.now() < until) continue;
+      if (until !== undefined && this.now() < until) {
+        // A long backoff is a bet that the channel is dark. Chat settles it:
+        // if the recorder is still receiving messages, probe now whatever the
+        // bet said, which is what keeps a channel going live from waiting out
+        // an hour of someone else's backoff.
+        if (this.#live(channel) !== true) continue;
+        this.cooldown.delete(channel);
+        this.misses.delete(channel);
+      }
       started.push(channel);
       const delay = slot++ * this.staggerMs;
       const t = setTimeout(() => {
@@ -500,14 +603,19 @@ export class FrameFleet {
         try {
           s.start();
           this.active.set(channel, s);
+          this.misses.delete(channel);
           this.onChannelStart?.({ channel });
         } catch (e) {
-          // Both get a cooldown and a retry, but they are not the same event:
-          // one is a channel that is not streaming, the other is capture that
-          // cannot work. Reporting them down one channel is how a fault hides.
-          this.cooldown.set(channel, this.now() + this.pollMs);
+          // Three outcomes, reported down three channels. A quiet channel, a
+          // channel yt-dlp refused while its chat is still flowing, and capture
+          // that cannot work. Reporting them down one is how a fault hides.
+          const kind = this.#penalise(channel, {
+            offline: e.offline === true, live: this.#live(channel),
+          });
           const reason = String(e.message).slice(0, 160);
-          if (e.offline === true) this.onChannelSkip?.({ channel, reason });
+          const until = this.cooldown.get(channel);
+          if (kind === 'contested') this.onChannelContested?.({ channel, reason, until });
+          else if (kind === 'offline') this.onChannelSkip?.({ channel, reason, until });
           else this.onChannelFault?.({ channel, reason });
         }
       }, delay);

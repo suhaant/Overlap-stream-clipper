@@ -28,7 +28,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { statfsSync } from 'node:fs';
 import { loadEnv } from '../src/env.mjs';
-import { FRAMES, FrameFleet } from '../src/frames.mjs';
+import { FRAMES, FrameFleet, chatLiveness } from '../src/frames.mjs';
 
 loadEnv();
 
@@ -40,6 +40,7 @@ const flag = (name, fallback) => {
 
 const CHANNELS = flag('channels', 'channels.json');
 const DIR = flag('dir', 'data/frames');
+const CHAT_DIR = flag('chat-dir', 'data/chat');
 const only = flag('only');
 const MAX = Number(flag('max', 8));
 const EVERY = Number(flag('every', FRAMES.everySec));
@@ -78,12 +79,31 @@ console.log(
   `  ${freeGb().toFixed(0)} GB free, stopping at ${(FRAMES.diskFloorBytes / 1e9).toFixed(0)} GB`,
 );
 
+/**
+ * The chat recorder is the liveness oracle, because yt-dlp is not a reliable
+ * one: it reports a throttled metadata request in the same words as a channel
+ * that is not streaming. Reading the recorder's files costs two stat() calls
+ * and tells the truth. If the recorder is not running, every answer is null
+ * and the fleet falls back to trusting yt-dlp, which is where it started.
+ */
+const isLive = chatLiveness(CHAT_DIR);
+
 const fleet = new FrameFleet(logins, {
   dir: DIR, maxConcurrent: MAX, everySec: EVERY, height: HEIGHT, retainDays: RETAIN,
+  isLive,
 });
 
 fleet.onChannelStart = ({ channel }) => console.log(`[${channel}] sampling`);
-fleet.onChannelSkip = ({ channel, reason }) => console.log(`[${channel}] not live (${reason})`);
+const mins = (until) => Math.max(0, Math.round((until - Date.now()) / 60000));
+fleet.onChannelSkip = ({ channel, reason, until }) => console.log(
+  `[${channel}] not live, next try in ${mins(until)}m (${reason})`);
+/**
+ * yt-dlp said offline and the chat recorder disagrees. Worth its own line: it
+ * is the case that was silently costing capture, and if it starts dominating
+ * the log then yt-dlp, not the fleet, is what needs attention.
+ */
+fleet.onChannelContested = ({ channel }) => console.log(
+  `[${channel}] yt-dlp says offline but chat is live -- retrying in 1m`);
 /**
  * A fault is not a quiet night and must not read like one.
  *
@@ -93,8 +113,10 @@ fleet.onChannelSkip = ({ channel, reason }) => console.log(`[${channel}] not liv
  * as the chat outage that printed "0/25 active" once a minute for seven hours.
  */
 fleet.onChannelFault = ({ channel, reason }) => console.error(`[${channel}] CANNOT CAPTURE: ${reason}`);
-fleet.onChannelEnd = ({ channel, offline, gaveUp }) => console.log(
-  `[${channel}] stopped${offline ? ' (stream ended)' : ''}${gaveUp && !offline ? ` -- ${gaveUp}` : ''}`);
+fleet.onChannelEnd = ({ channel, offline, gaveUp, contested }) => console.log(
+  contested
+    ? `[${channel}] dropped out but chat is live -- retrying in 1m`
+    : `[${channel}] stopped${offline ? ' (stream ended)' : ''}${gaveUp && !offline ? ` -- ${gaveUp}` : ''}`);
 fleet.onRestart = ({ channel, attempt, expired }) => console.log(
   `[${channel}] restarted (attempt ${attempt}${expired ? ', expired token' : ''})`);
 // Worth its own line: this is the capture noticing it had stopped capturing,

@@ -86,3 +86,16 @@ well overall but fires on every copypasta is not shippable.
 
 **Observed rates, 25 channels, GTA 6, 25 Nov:** 38 messages/second in
 aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
+
+- [ ] The capture heartbeat's "frames in the last 2 days" sums only the
+      currently active samplers, so the number falls when a channel stops --
+      it reads like a total on disk and is not one. Either rename it to
+      "frames from the channels sampling now" or sum the day directories.
+- [ ] Frame directories are named in local time (`f_103101.jpg` for 15:31Z)
+      and the chat recorder's files in UTC. Both are internally consistent and
+      `chatLiveness` uses the recorder's clock deliberately, but anything that
+      joins frames to chat rows has to convert, and nothing warns it to.
+- [ ] Capture lost 18.7 of 34.8 hours to the laptop sleeping (77 gaps, longest
+      93 min, measured 2026-12-06). A launchd agent does not fix this; only
+      `caffeinate` or a machine that stays awake does. Worth deciding before
+      the next multi-day collection run, since the footage is perishable.

@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync } from '
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-  FRAMES, FrameSampler, FrameFleet, sampleArgs, looksOffline,
+  FRAMES, FrameSampler, FrameFleet, sampleArgs, looksOffline, chatLiveness,
   parseDayDir, parseFrameTime, dayDirName,
 } from '../src/frames.mjs';
 
@@ -387,4 +387,254 @@ test("yt-dlp's duplicated channel prefix is stripped from the reason", () => {
     'The channel is not currently live');
   // A reason that does not carry the prefix is left exactly as it came.
   assert.equal(strip('ohnepixel', 'ERROR: unable to download webpage'), 'unable to download webpage');
+});
+
+
+/* ------------------------------------------------------------------------- *
+ * Trusting yt-dlp's offline verdict.
+ *
+ * Measured on 2026-12-06, after 35 hours of capture: 31 channel-hours of video
+ * collected against a design capacity of 280, and nine of twenty-five channels
+ * never attempted once -- positions 17 to 25 of channels.json, three of them
+ * live at the time. Two causes, both of them this file's business, and neither
+ * caught by any test above: a flat cooldown let the dark head of the list
+ * re-probe every poll and eat the whole budget, and a transient resolve failure
+ * was reported in the same words as an ended broadcast.
+ * ------------------------------------------------------------------------- */
+
+/** A stat() over a map of path -> mtime, so the clock in a test is the test's. */
+function fakeStat(files) {
+  return (path) => {
+    for (const [suffix, mtimeMs] of Object.entries(files)) {
+      if (path.endsWith(suffix)) return { mtimeMs };
+    }
+    throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
+  };
+}
+
+test('chat liveness answers live, quiet, or no opinion -- never guesses', () => {
+  const t = Date.UTC(2026, 11, 6, 18, 30, 0);
+  const hour = '20261206-18.jsonl';
+
+  const live = chatLiveness('/chat', { now: () => t, statFn: fakeStat({ [hour]: t - 20_000 }) });
+  assert.equal(live('a'), true, 'a message 20s ago is a stream that is up');
+
+  const quiet = chatLiveness('/chat', { now: () => t, statFn: fakeStat({ [hour]: t - 600_000 }) });
+  assert.equal(quiet('a'), false, 'ten minutes of silence is not a live stream');
+
+  const absent = chatLiveness('/chat', { now: () => t, statFn: fakeStat({}) });
+  assert.equal(absent('a'), null,
+    'a channel the recorder is not watching must read as unknown, not as offline');
+});
+
+test('chat liveness reads the previous hour too, so it does not go blind on the hour', () => {
+  // 18:00:30 UTC. This hour's file may not exist yet; last hour's is 40s old.
+  const t = Date.UTC(2026, 11, 6, 18, 0, 30);
+  const isLive = chatLiveness('/chat', {
+    now: () => t, statFn: fakeStat({ '20261206-17.jsonl': t - 40_000 }),
+  });
+  assert.equal(isLive('a'), true);
+});
+
+test('a resolve failure while chat is live is contested, not offline', async () => {
+  const { fn } = fakeSpawner();
+  const f = new FrameFleet(['a'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 1, pollMs: 10_000, contestedCooldownMs: 50,
+    spawnFn: fn, isLive: () => true,
+    resolve: () => { throw Object.assign(new Error('a: The channel is not currently live'), { offline: true }); },
+  });
+  const skips = [], contested = [], faults = [];
+  f.onChannelSkip = (s) => skips.push(s);
+  f.onChannelContested = (c) => contested.push(c);
+  f.onChannelFault = (x) => faults.push(x);
+
+  f.poll();
+  await sleep(20);
+  assert.equal(contested.length, 1, 'chat disagreed with yt-dlp, and that is its own event');
+  assert.equal(skips.length, 0, 'it must not be filed as a quiet channel');
+  assert.equal(faults.length, 0, 'nor as broken capture: yt-dlp ran and answered');
+  assert.equal(f.misses.get('a'), undefined, 'a contested verdict is not evidence of darkness');
+  f.stop();
+});
+
+test('repeated offline verdicts back off, doubling to the cap', async () => {
+  let t = 1_000_000;
+  const f = new FrameFleet(['a'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 0, pollMs: 10, offlineBackoffMax: 25,
+    now: () => t, spawnFn: fakeSpawner().fn, isLive: () => false,
+    resolve: () => { throw Object.assign(new Error('a: The channel is not currently live'), { offline: true }); },
+  });
+  const waits = [];
+  f.onChannelSkip = ({ until }) => waits.push(until - t);
+
+  for (const step of [0, 10, 20, 25]) {
+    t += step;
+    f.poll();
+    await sleep(5);
+  }
+  assert.deepEqual(waits, [10, 20, 25, 25],
+    'a channel dark for hours should not cost a probe every poll, and the wait is capped');
+  f.stop();
+});
+
+test('the dark head of the list no longer starves its tail', async () => {
+  // The 2026-12-06 bug, at four channels and two slots. head1..3 are dark,
+  // tail is live. Under a flat cooldown the two slots were spent re-probing
+  // head1 and head2 on every poll and tail was never reached at all.
+  const { fn } = fakeSpawner();
+  const f = new FrameFleet(['head1', 'head2', 'head3', 'tail'], {
+    dir: tmp(), maxConcurrent: 2, staggerMs: 1, pollMs: 40, spawnFn: fn,
+    resolve: (ch) => {
+      if (ch === 'tail') return 'm';
+      throw Object.assign(new Error(`${ch}: The channel is not currently live`), { offline: true });
+    },
+  });
+  f.start();
+  await sleep(140);
+  assert.ok([...f.active.keys()].includes('tail'),
+    'a live channel at the end of channels.json has to get a turn');
+  f.stop();
+});
+
+test('chat overrides a long backoff, so going live is noticed in a minute', async () => {
+  const { fn } = fakeSpawner();
+  let live = false;
+  const f = new FrameFleet(['a'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 1, pollMs: 20, offlineBackoffMax: 10_000,
+    spawnFn: fn, isLive: () => live,
+    resolve: () => {
+      if (!live) throw Object.assign(new Error('a: The channel is not currently live'), { offline: true });
+      return 'm';
+    },
+  });
+  f.start();
+
+  // Let it miss enough times that the backoff is far longer than this test is
+  // willing to wait. Without that the next poll would pick the channel up on
+  // its own and prove nothing about the override.
+  await sleep(200);
+  assert.equal(f.totals().active, 0);
+  const until = f.cooldown.get('a');
+  assert.ok(until - Date.now() > 100,
+    'the point of this test is a channel parked well into the future');
+
+  live = true;                       // chat starts flowing
+  await sleep(60);
+  assert.equal(f.totals().active, 1, 'and it is sampling');
+  assert.ok(Date.now() < until,
+    'picked up while still inside its own backoff: chat, not the clock, released it');
+  f.stop();
+});
+
+test('a sampler dropping out while chat is live is not an ended broadcast', async () => {
+  const { fn, procs } = fakeSpawner();
+  let resolves = 0;
+  const f = new FrameFleet(['a'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 1, pollMs: 10_000, contestedCooldownMs: 40,
+    spawnFn: fn, isLive: () => true,
+    resolve: () => {
+      // The restart's re-resolve fails, as it does on the far side of a sleep.
+      if (resolves++ > 0) throw Object.assign(new Error('a: The channel is not currently live'), { offline: true });
+      return 'm';
+    },
+  });
+  const ended = [];
+  f.onChannelEnd = (e) => ended.push(e);
+  f.start();
+  await sleep(30);
+  assert.equal(f.totals().active, 1);
+
+  procs[0].emit('close', 0, null);
+  await sleep(1300);
+  assert.equal(ended.length, 1);
+  assert.equal(ended[0].contested, true,
+    'the log must not say "stream ended" about a stream whose chat is live');
+  assert.ok(f.cooldown.get('a') - Date.now() < 1000, 'and it must come back soon, not in five minutes');
+  f.stop();
+});
+
+test('a broken liveness oracle cannot stop the fleet sampling', async () => {
+  const { fn } = fakeSpawner();
+  let live = false;
+  const f = new FrameFleet(['a'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 1, pollMs: 20, spawnFn: fn,
+    // Throws on every question, which is what a deleted or unreadable chat
+    // directory looks like. The oracle is consulted on the failure path, so
+    // this has to be driven through a failure, not a clean start.
+    isLive: () => { throw new Error('chat dir went away'); },
+    resolve: () => {
+      if (!live) throw Object.assign(new Error('a: The channel is not currently live'), { offline: true });
+      return 'm';
+    },
+  });
+  const skips = [];
+  f.onChannelSkip = (s) => skips.push(s);
+  f.start();
+  await sleep(40);
+  assert.ok(skips.length >= 1, 'an unanswerable oracle falls back to yt-dlp, it does not throw');
+
+  live = true;
+  await sleep(60);
+  assert.equal(f.totals().active, 1, 'capture does not depend on the oracle being there');
+  f.stop();
+});
+
+test('a successful start forgets the misses, so a flaky channel is not punished', async () => {
+  const { fn } = fakeSpawner();
+  let live = false;
+  const f = new FrameFleet(['a'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 1, pollMs: 20, spawnFn: fn,
+    resolve: () => {
+      if (!live) throw Object.assign(new Error('a: The channel is not currently live'), { offline: true });
+      return 'm';
+    },
+  });
+  f.start();
+  await sleep(50);
+  assert.ok(f.misses.get('a') >= 1);
+  live = true;
+  await sleep(80);
+  assert.equal(f.totals().active, 1);
+  assert.equal(f.misses.get('a'), undefined,
+    'otherwise an evening of being offline makes the next morning slow to notice');
+  f.stop();
+});
+
+test('a fault still reports as a fault and does not accumulate a backoff', async () => {
+  let t = 1_000_000;
+  const f = new FrameFleet(['a'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 0, pollMs: 10, now: () => t,
+    spawnFn: fakeSpawner().fn, isLive: () => null,
+    resolve: () => { throw new Error('a: yt-dlp is not installed'); },
+  });
+  const faults = [];
+  f.onChannelFault = (x) => faults.push(x);
+  f.poll();
+  await sleep(5);
+  t += 10;
+  f.poll();
+  await sleep(5);
+  assert.equal(faults.length, 2, 'a broken resolver keeps saying so rather than going quiet');
+  assert.equal(f.misses.get('a'), undefined, 'and is not mistaken for a dark channel');
+  f.stop();
+});
+
+test('a sampler that gives up is a fault, not a channel that went quiet', async () => {
+  const { fn, procs } = fakeSpawner();
+  const f = new FrameFleet(['a'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 1, pollMs: 10_000, spawnFn: fn,
+    maxRestarts: 0, isLive: () => false, resolve: () => 'm',
+  });
+  const ended = [];
+  f.onChannelEnd = (e) => ended.push(e);
+  f.start();
+  await sleep(30);
+
+  procs[0].emit('close', 1, null);   // out of restarts, so it gives up at once
+  await sleep(30);
+  assert.equal(ended[0].gaveUp, 'too many restarts');
+  assert.equal(f.misses.get('a'), undefined,
+    'ffmpeg failing repeatedly says nothing about whether the channel is streaming, '
+    + 'and must not earn the backoff meant for dark channels');
+  f.stop();
 });
