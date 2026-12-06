@@ -36,6 +36,15 @@ Tick items off, and add new ones as they surface.
 - [ ] Recall on 5+ press moments is 0.143 over 70 events, lowest of any bucket; lift over random (1.49x) says it is not being avoided, but 70 events cannot settle it. Needs live hours on dense channels (npm run recall-by-strength)
 - [ ] Giveaway/keyword-spam detection: "ps5", "XBOX", "Hi Lacy" convergence is entry spam, not reaction
 
+## Posting
+- [x] Posting stage: `src/post.mjs` + `npm run post`. YouTube Shorts via resumable upload, approved-only, private by default, dry-run by default, stops on quota, tested against a fake (tests/post.test.mjs)
+- [ ] First live run: needs YOUTUBE_* credentials. Approve ONE clip, `npm run post -- --yes --limit 1`, and check the fake in tests/post.test.mjs matches what Google returned (Location header on session init, `{id}` on the final PUT, quota reason strings)
+- [ ] Unverified quota assumption: the default YouTube Data API quota allows only a handful of uploads a day (each costs 1600 units of 10000), and unaudited API projects may be forced private. Confirm in the Cloud console before relying on this
+- [ ] TikTok and Reels posters: same `{platform, upload(clip)}` shape as `youtubePoster`; both need app review / a Business account, so not buildable blind
+- [ ] Posting is manual (`npm run post`). Auto-posting on approval is deliberately not built; decide once precision on approved clips is measured
+- [ ] Upload retries on transient 5xx are not implemented (failed -> re-approve by hand); resumable sessions would allow resuming a half-sent file
+- [ ] Rights gate before post: spoiler and in-game-radio checks (see Rights and safety) should block `approve`, not just be reviewed by eye
+
 ## Output quality
 - [ ] Name the moment: vision or LLM pass over the clip window so captions stop falling back to `unclear`
 - [ ] Auto-detect facecam position instead of a hand-set `cropAnchorX` per channel

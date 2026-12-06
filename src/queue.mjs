@@ -6,8 +6,8 @@
  * held-out channel -- something that publishes on its own would put three bad
  * clips on a real account for every two good ones. So the pipeline ends here,
  * in a queue a person decides from, and nothing in this file can reach a
- * platform. Uploading is a separate piece that does not exist yet and will
- * need credentials and an explicit decision to build.
+ * platform. Uploading is src/post.mjs, which reads `approved` rows from here
+ * and nothing else.
  *
  * APPEND-ONLY, for two reasons.
  *

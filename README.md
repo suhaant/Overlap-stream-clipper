@@ -186,6 +186,8 @@ src/detector.mjs   bucketed median/MAD baseline, hysteresis spike tracking, onse
 src/shape.mjs      reaction-shape gate
 src/classify.mjs   moment type (funny/shock/hype/fail/scary) + ranking score
 src/render.mjs     cut the detected window and reframe it 9:16 (ffmpeg)
+src/queue.mjs      append-only review queue: pending -> approved -> posted
+src/post.mjs       upload approved clips to YouTube Shorts (injectable fetch)
 record.mjs         capture chat to JSONL
 replay.mjs         deterministic offline replay for threshold tuning
 tests/             numeric proof of the baseline fix and the gate separation
@@ -203,6 +205,21 @@ node clip.mjs source.mp4 15 30 out/clip.mp4    # cut + 9:16 reframe
 
 `renderClip` takes a local file **or an HLS manifest URL**, so the same stage serves a
 recorded VOD and a live stream unchanged.
+
+### Posting
+
+```bash
+npm run queue                    # review what the detector made
+npm run queue -- --approve <id>
+npm run post                     # dry run: lists what would go
+npm run post -- --yes            # uploads approved clips as PRIVATE to YouTube
+```
+
+Only `approved` rows are ever uploaded, and uploads are private unless
+`--privacy` says otherwise: at ~40% precision a person has to be the gate. It needs
+`YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` and `YOUTUBE_REFRESH_TOKEN` in `.env`.
+The protocol is tested against a fake (`tests/post.test.mjs`); it has **not** been run
+against the real API, since no credentials existed where it was written.
 
 ### The framing numbers came from editing one clip by hand
 
