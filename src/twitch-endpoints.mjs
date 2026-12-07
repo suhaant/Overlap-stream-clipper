@@ -193,6 +193,48 @@ export async function searchCategories(query, opts = {}) {
   return (json.data ?? []).map(g => ({ id: g.id, name: g.name }));
 }
 
+/** The fields of a live stream this project reads. */
+function normaliseStream(s) {
+  return {
+    userId: s.user_id,
+    login: s.user_login,
+    name: s.user_name,
+    gameId: s.game_id,
+    gameName: s.game_name,
+    title: s.title,
+    viewerCount: s.viewer_count,
+    startedAt: s.started_at,
+    language: s.language,
+  };
+}
+
+/**
+ * The live streams among these logins, by name rather than by category.
+ *
+ * What this is for: a clip's headline names the game, and naming the wrong one
+ * is worse than naming none. The game was hardcoded to "GTA 6" and happened to
+ * be right only because every recorded channel was playing it -- the first
+ * non-GTA stream to produce a clip would have shipped a false headline. This
+ * is where the real name comes from. `startedAt` also answers the question
+ * clipPlanFor asks, so it is kept.
+ *
+ * A login that is not live is simply absent, which is the same shape Helix
+ * uses and is what lets the caller tell "offline" from "offline-ish".
+ */
+export async function getStreamsByLogin(logins, opts = {}) {
+  const names = (Array.isArray(logins) ? logins : [logins]).map(s => s.toLowerCase());
+  if (!names.length) return [];
+  const out = [];
+  // Get Streams takes at most 100 user_login values per request.
+  for (let i = 0; i < names.length; i += 100) {
+    const rows = await collect('streams', {
+      user_login: names.slice(i, i + 100), first: 100, type: 'live',
+    }, opts);
+    out.push(...rows.map(normaliseStream));
+  }
+  return out;
+}
+
 /**
  * Live streams in a category, most viewers first.
  *
@@ -211,15 +253,5 @@ export async function getStreamsByGame({
   return rows
     .filter(s => (s.viewer_count ?? 0) >= minViewers)
     .slice(0, limit)
-    .map(s => ({
-      userId: s.user_id,
-      login: s.user_login,
-      name: s.user_name,
-      gameId: s.game_id,
-      gameName: s.game_name,
-      title: s.title,
-      viewerCount: s.viewer_count,
-      startedAt: s.started_at,
-      language: s.language,
-    }));
+    .map(normaliseStream);
 }

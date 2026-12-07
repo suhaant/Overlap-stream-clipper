@@ -8,7 +8,8 @@ process.env.TWITCH_CLIENT_SECRET = 'test-client-secret';
 
 const { appToken, resetToken, helix, helixUrl, paginate } =
   await import('../src/twitch-api.mjs');
-const { parseDuration, harvestClips } = await import('../src/twitch-endpoints.mjs');
+const { parseDuration, harvestClips, getStreamsByLogin } =
+  await import('../src/twitch-endpoints.mjs');
 
 /** Minimal stand-in for a fetch Response. */
 const reply = (status, body, headers = {}) => ({
@@ -214,4 +215,58 @@ test('harvestClips rejects an unparseable range', async () => {
     },
     /unparseable range/,
   );
+});
+
+test('getStreamsByLogin asks by name and returns the category', async () => {
+  resetToken();
+  const urls = [];
+  const fetchImpl = async (url) => {
+    if (String(url).includes('oauth2/token')) return tokenReply();
+    urls.push(String(url));
+    return reply(200, { data: [{
+      user_id: '7', user_login: 'bratishkinoff', user_name: 'Bratishkinoff',
+      game_id: '32982', game_name: 'Grand Theft Auto VI',
+      title: 'stream', viewer_count: 41000,
+      started_at: '2026-12-06T18:00:00Z', language: 'ru',
+    }], pagination: {} });
+  };
+
+  const rows = await getStreamsByLogin(['Bratishkinoff'], { fetchImpl });
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].gameName, 'Grand Theft Auto VI', 'the headline needs this');
+  assert.equal(rows[0].startedAt, '2026-12-06T18:00:00Z', 'and clipPlanFor needs this');
+  assert.ok(urls[0].includes('user_login=bratishkinoff'),
+    'logins are lowercased, because Helix matches them exactly');
+  assert.ok(urls[0].includes('type=live'));
+});
+
+test('a login that is not live is simply absent', async () => {
+  resetToken();
+  const fetchImpl = async (url) => String(url).includes('oauth2/token')
+    ? tokenReply()
+    : reply(200, { data: [], pagination: {} });
+
+  assert.deepEqual(await getStreamsByLogin(['nobody'], { fetchImpl }), [],
+    'absent, not a row saying offline: the caller tells those apart');
+});
+
+test('getStreamsByLogin asks for nothing when given nothing', async () => {
+  let called = false;
+  const rows = await getStreamsByLogin([], { fetchImpl: async () => { called = true; } });
+  assert.deepEqual(rows, []);
+  assert.equal(called, false, 'an empty channel list must not cost a request');
+});
+
+test('getStreamsByLogin pages logins in hundreds', async () => {
+  resetToken();
+  let requests = 0;
+  const fetchImpl = async (url) => {
+    if (String(url).includes('oauth2/token')) return tokenReply();
+    requests++;
+    return reply(200, { data: [], pagination: {} });
+  };
+  const logins = Array.from({ length: 150 }, (_, i) => `ch${i}`);
+  await getStreamsByLogin(logins, { fetchImpl });
+  assert.equal(requests, 2, 'Get Streams takes at most 100 user_login values');
 });
