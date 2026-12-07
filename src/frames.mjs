@@ -173,6 +173,46 @@ export const dayDirName = (ms) => {
 };
 
 /**
+ * The frames that show a labelled instant, as `[{ t, path }]` oldest first.
+ *
+ * Dataset rows carry `ch` and `t` (ms, UTC); frames are named by LOCAL
+ * wall-clock second inside a local-date directory. Joining them naively
+ * compares two different clocks, so the conversion lives here once, via the
+ * same parsers the sampler writes with, rather than in each consumer.
+ *
+ * `lagMs` is the capture lag: a filename is when a frame was WRITTEN, and a
+ * live HLS reader sits several segments behind the broadcast, so the frame
+ * showing instant `t` is stamped at roughly `t + lagMs`. It defaults to 0
+ * because it has NOT been measured (BACKLOG: measure-lag). It is a parameter
+ * so that a constant offset cannot hide in this function: a wrong value
+ * misaligns every row the same way, which a model fits and no metric flags.
+ *
+ * Reads only the one or two day directories the window touches, never the
+ * whole tree, so it is cheap enough to call per dataset row.
+ */
+export function framesFor(channel, t, {
+  dir = 'data/frames', beforeMs = 10_000, afterMs = 0, lagMs = 0,
+  readdirFn = readdirSync,
+} = {}) {
+  const lo = t + lagMs - beforeMs;
+  const hi = t + lagMs + afterMs;
+  const out = [];
+  // Day directories are local-date named, so a window that crosses local
+  // midnight spans two of them. Step by 12h so DST days cannot skip one.
+  const days = new Set();
+  for (let ms = lo; ms < hi + 43_200_000; ms += 43_200_000) days.add(dayDirName(Math.min(ms, hi)));
+  for (const day of [...days].sort()) {
+    let files;
+    try { files = readdirFn(join(dir, channel, day)); } catch { continue; }
+    for (const f of files) {
+      const ft = parseFrameTime(day, f);
+      if (ft !== null && ft >= lo && ft <= hi) out.push({ t: ft, path: join(dir, channel, day, f) });
+    }
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+/**
  * Build the ffmpeg argv.
  *
  * Exported so a test can assert the sampling rate and scale without running

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   FRAMES, FrameSampler, FrameFleet, sampleArgs, looksOffline, chatLiveness,
-  parseDayDir, parseFrameTime, dayDirName,
+  parseDayDir, parseFrameTime, dayDirName, framesFor,
 } from '../src/frames.mjs';
 
 /**
@@ -863,4 +863,43 @@ test('a channel already sampling is never re-probed, fair order or not', async (
   await sleep(10);
   assert.deepEqual(asked, ['a', 'b'], 'resolving costs a yt-dlp call and must not repeat');
   f.stop();
+});
+
+function frameTree(channel, times) {
+  const dir = mkdtempSync(join(tmpdir(), 'framesfor-'));
+  for (const ms of times) {
+    const d = join(dir, channel, dayDirName(ms));
+    mkdirSync(d, { recursive: true });
+    const x = new Date(ms), p = (n) => String(n).padStart(2, '0');
+    writeFileSync(join(d, `f_${p(x.getHours())}${p(x.getMinutes())}${p(x.getSeconds())}.jpg`), '');
+  }
+  return dir;
+}
+
+test('framesFor returns only the frames inside the window, oldest first', () => {
+  const t0 = new Date(2026, 11, 4, 14, 30, 0).getTime();
+  const dir = frameTree('a', [-20, -10, -5, 0, 5, 15].map(s => t0 + s * 1000));
+  const got = framesFor('a', t0, { dir, beforeMs: 10_000, afterMs: 5_000 });
+  assert.deepEqual(got.map(f => (f.t - t0) / 1000), [-10, -5, 0, 5]);
+  assert.ok(got.every(f => existsSync(f.path)));
+});
+
+test('framesFor applies the capture lag as a shift of the whole window', () => {
+  const t0 = new Date(2026, 11, 4, 14, 30, 0).getTime();
+  const dir = frameTree('a', [0, 5, 10, 15, 20].map(s => t0 + s * 1000));
+  const got = framesFor('a', t0, { dir, beforeMs: 2_000, afterMs: 2_000, lagMs: 10_000 });
+  assert.deepEqual(got.map(f => (f.t - t0) / 1000), [10]);
+});
+
+test('framesFor spans local midnight and keeps other channels out', () => {
+  const mid = new Date(2026, 11, 5, 0, 0, 0).getTime();
+  const dir = frameTree('a', [mid - 5000, mid + 5000]);
+  const got = framesFor('a', mid, { dir, beforeMs: 10_000, afterMs: 10_000 });
+  assert.equal(got.length, 2);
+  assert.notEqual(dayDirName(got[0].t), dayDirName(got[1].t));
+  assert.deepEqual(framesFor('b', mid, { dir }), []);
+});
+
+test('framesFor on a channel with no frames is empty, not an error', () => {
+  assert.deepEqual(framesFor('nobody', Date.now(), { dir: '/nonexistent' }), []);
 });
