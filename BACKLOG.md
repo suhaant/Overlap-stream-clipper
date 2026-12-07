@@ -117,3 +117,16 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   end is visible in the drop-off shape, so the oracle could compare the last
   minute against the five before it rather than against a flat threshold.
   Measure the shape on a few known endings before writing it.
+
+- **10 queued clips have "GTA 6" burned into the video.** The headline constant
+  is fixed going forward, but the pixels in the already-rendered mp4s are not.
+  All 10 happen to be GTA streams, so none is actually wrong today and none
+  needs re-rendering to be postable. If any gets re-approved after a category
+  change, re-render from the `.raw-mdl_*.ts` beside it rather than posting the
+  old file.
+
+- **Nothing has run the live pipeline since 2026-11-29.** `watch.mjs` is the
+  stage that detects, renders and queues, and it is not among the running
+  processes -- only the two collectors are. 29 clips on disk, 2 approved, 0
+  posted. Starting it is a decision about machine load beside the recorders,
+  not a missing feature.
