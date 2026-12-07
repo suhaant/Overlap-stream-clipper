@@ -221,6 +221,30 @@ Only `approved` rows are ever uploaded, and uploads are private unless
 The protocol is tested against a fake (`tests/post.test.mjs`); it has **not** been run
 against the real API, since no credentials existed where it was written.
 
+#### Getting those three values, once
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project.
+2. **APIs & Services → Library**, enable **YouTube Data API v3**.
+3. **OAuth consent screen**: User type *External*, fill in the app name and your
+   own email, and add your Google account under **Test users**. Leave it in
+   *Testing*; publishing it would mean a verification review you do not need for
+   your own uploads.
+4. **Credentials → Create credentials → OAuth client ID**, type **Desktop app**.
+5. Put the client ID and secret in `.env`:
+   ```
+   YOUTUBE_CLIENT_ID=...apps.googleusercontent.com
+   YOUTUBE_CLIENT_SECRET=...
+   ```
+6. `npm run youtube-auth` — it prints a consent URL, catches the redirect on
+   `http://localhost:8710`, and writes `YOUTUBE_REFRESH_TOKEN` into `.env`. The
+   token is never printed, and re-running replaces the line rather than adding a
+   second one.
+
+A refresh token for a *Testing* consent screen expires after seven days; re-run
+`npm run youtube-auth` when an upload fails on auth. The quota matters more than
+the expiry: a YouTube upload costs 1,600 units against a default daily 10,000, so
+roughly six uploads a day before the API starts refusing.
+
 ### The framing numbers came from editing one clip by hand
 
 The first automated version letterboxed the 16:9 frame at native scale over a blurred
