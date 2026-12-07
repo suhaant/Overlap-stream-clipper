@@ -3,7 +3,9 @@ import assert from 'node:assert';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chatHighlights, captionFilters, layoutHeadline } from '../src/caption.mjs';
+import {
+  chatHighlights, captionFilters, layoutHeadline, hookFor, HOOKS, HOOK_MIN_SIZE,
+} from '../src/caption.mjs';
 import { StreamBuffer } from '../src/buffer.mjs';
 
 test('chat highlights deduplicate but keep the count', () => {
@@ -145,3 +147,76 @@ test('cutting a clip does not block the event loop', async () => {
     assert.ok(ticked > 0, 'the event loop did not run while the clip was cut');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a headline names the game it is actually about', () => {
+  // Real Twitch category names, including the longest this is meant to carry.
+  // The floor has to leave room for all of them, not just the short ones.
+  for (const game of [
+    'Grand Theft Auto VI', 'Minecraft', 'Just Chatting', 'Counter-Strike 2',
+    'League of Legends', 'Science & Technology',
+  ]) {
+    assert.equal(hookFor('funny', { game }), `chat lost it at this ${game} moment`,
+      `${game} is an ordinary category and must survive the size gate`);
+  }
+});
+
+test('an unknown game takes a vaguer headline, never a wrong one', () => {
+  // The bug this replaces: "GTA 6" was hardcoded and right only because every
+  // recorded channel happened to be playing it. 10 of 25 queued clips carry it.
+  for (const game of [undefined, null, '', '   ', 42]) {
+    const h = hookFor('funny', { game });
+    assert.equal(h, 'chat lost it right here', `game ${JSON.stringify(game)}`);
+    assert.ok(!/GTA|Grand Theft/.test(h), 'and must not name a game at all');
+  }
+});
+
+test('a category that would shrink the headline takes the fallback', () => {
+  const long = 'Antichamber Hyperdimensional Expansion Pack Director Cut';
+  assert.equal(hookFor('funny', { game: long }), 'chat lost it right here');
+
+  // Not a character limit of its own: the gate is the size the renderer would
+  // pick, and this one drops well under the floor while a real game does not.
+  const shrunk = layoutHeadline(HOOKS.funny.replace('{game}', long), { maxWidth: 960 });
+  assert.ok(shrunk.size < HOOK_MIN_SIZE, `expected under ${HOOK_MIN_SIZE}pt, got ${shrunk.size}`);
+  const fine = layoutHeadline(HOOKS.funny.replace('{game}', 'Grand Theft Auto VI'), { maxWidth: 960 });
+  assert.ok(fine.size >= HOOK_MIN_SIZE, `expected at least ${HOOK_MIN_SIZE}pt, got ${fine.size}`);
+});
+
+test('every headline the table can emit renders at a readable size', () => {
+  // Line count is not the measure: the renderer takes the biggest size that
+  // fits in three lines, so three big lines is a good headline and two tiny
+  // ones is not. Pin the size instead.
+  for (const kind of Object.keys(HOOKS)) {
+    for (const game of ['Grand Theft Auto VI', 'Just Chatting', 'Counter-Strike 2', undefined]) {
+      const laid = layoutHeadline(hookFor(kind, { game }), { maxWidth: 960 });
+      assert.ok(laid && !laid.error, `${kind} / ${game}: ${laid?.error}`);
+      assert.ok(laid.size >= HOOK_MIN_SIZE,
+        `${kind} / ${game} renders at ${laid.size}pt, under the ${HOOK_MIN_SIZE}pt floor`);
+    }
+  }
+});
+
+test('a game name that cannot be laid out at all takes the fallback', () => {
+  // Distinct from merely shrinking: one unbreakable word makes layoutHeadline
+  // return an error with no size at all, and the gate has to treat a missing
+  // size as a failure rather than waving it through.
+  const unbreakable = 'Supercalifragilisticexpialidociousnessexpansion';
+  const laid = layoutHeadline(HOOKS.funny.replace('{game}', unbreakable), { maxWidth: 960 });
+  assert.ok(laid.error, 'the premise: this one errors rather than shrinking');
+  assert.equal(laid.size, undefined, 'and carries no size to compare');
+
+  assert.equal(hookFor('funny', { game: unbreakable }), 'chat lost it right here');
+});
+
+test('a headline the game does not appear in is left alone', () => {
+  for (const kind of ['shock', 'hype', 'fail', 'scary', 'unclear']) {
+    assert.equal(hookFor(kind, { game: 'Minecraft' }), HOOKS[kind],
+      `${kind} has no {game} slot and must not gain one`);
+  }
+});
+
+test('an unknown kind still produces a headline', () => {
+  assert.equal(hookFor('nonsense', { game: 'Minecraft' }), HOOKS.unclear);
+  assert.equal(hookFor(undefined), HOOKS.unclear);
+});
+

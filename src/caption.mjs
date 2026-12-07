@@ -69,6 +69,65 @@ export function layoutHeadline(text, { maxWidth, maxSize = 92, minSize = 48, max
  * typing "KEKW" should be one line -- but keep the count, because the count is the
  * point.
  */
+/**
+ * Headlines in the shape that actually travels: a short statement of what
+ * happened, not a label. "CHAT LOST IT" tells a scroller nothing.
+ *
+ * `{game}` is filled from the live stream's category. It used to be the
+ * literal string "GTA 6", which was right only by luck: every channel being
+ * recorded was playing it, and 10 of the 25 queued clips carry that headline.
+ * The first non-GTA stream to produce a funny clip would have shipped a
+ * headline that was simply false, which is worse than a vaguer one -- so when
+ * the game is unknown the vaguer one is what it falls back to.
+ */
+export const HOOKS = {
+  funny:   'chat lost it at this {game} moment',
+  shock:   'chat could not believe this',
+  hype:    'chat went crazy at this',
+  fail:    'it all went wrong right here',
+  scary:   'chat was not ready for this',
+  unclear: 'chat erupted at this moment',
+};
+
+/** Where a templated headline goes when its game cannot be named. */
+export const HOOKS_WITHOUT_GAME = {
+  funny: 'chat lost it right here',
+};
+
+/**
+ * The headline for a clip, with the game named when it can be.
+ *
+ * The length check is not a guessed character limit: it asks `layoutHeadline`,
+ * the same function and the same settings the renderer uses, and then looks at
+ * the type size that comes back.
+ *
+ * Size, not line count. Line count turned out to be the wrong measure -- the
+ * renderer takes the largest size that fits in three lines, so an ordinary
+ * headline lands on three big lines and reads perfectly well. What separates a
+ * usable headline from a wall is the point size: measured over real
+ * categories, "Grand Theft Auto VI", "Minecraft", "Just Chatting" and
+ * "Counter-Strike 2" all land at 90-92pt, while a 55-character category drops
+ * to 52pt. The floor sits between them with room on both sides.
+ */
+export const HOOK_MIN_SIZE = 64;
+
+export function hookFor(kind, {
+  game, width = 1080, pad = 60, minSize = HOOK_MIN_SIZE,
+} = {}) {
+  const template = HOOKS[kind] ?? HOOKS.unclear;
+  if (!template.includes('{game}')) return template;
+
+  const fallback = HOOKS_WITHOUT_GAME[kind] ?? HOOKS.unclear;
+  const name = typeof game === 'string' ? game.trim() : '';
+  if (!name) return fallback;
+
+  const filled = template.replace('{game}', name);
+  // A headline that will not lay out has no size, so the one check covers the
+  // error case too.
+  const laid = layoutHeadline(filled, { maxWidth: width - pad * 2 });
+  return laid?.size >= minSize ? filled : fallback;
+}
+
 export function chatHighlights(window, max = 4) {
   const counts = new Map();
   for (const m of window) {

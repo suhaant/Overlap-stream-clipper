@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { TwitchChat } from './src/chat.mjs';
 import { SpikeDetector } from './src/detector.mjs';
 import { classify, score } from './src/classify.mjs';
-import { chatHighlights } from './src/caption.mjs';
+import { chatHighlights, hookFor } from './src/caption.mjs';
 import { StreamBuffer } from './src/buffer.mjs';
 import { renderClip } from './src/render.mjs';
 import { OnlineDetector, toCandidate, calibrationFor } from './src/online.mjs';
@@ -13,7 +13,9 @@ import { ClipDeduper } from './src/dedupe.mjs';
 import { enqueue } from './src/queue.mjs';
 import { buildRow } from './src/windowrow.mjs';
 import { measureSupply, targetFor } from './src/supply.mjs';
-import { resolveChannels, getClips, getVideos } from './src/twitch-endpoints.mjs';
+import {
+  resolveChannels, getClips, getVideos, getStreamsByLogin,
+} from './src/twitch-endpoints.mjs';
 import { writeFileSync } from 'node:fs';
 
 /**
@@ -103,19 +105,30 @@ const SETTLE_MS = 15000;
 const RAID_QUIET_MS = 90_000;
 
 /**
- * Headlines in the shape that actually travels: a short statement of what
- * happened, not a label. "CHAT LOST IT" tells a scroller nothing. Kept free of
- * long words, because a word wider than the canvas cannot be wrapped and the
- * headline has to be rewritten rather than shrunk (see layoutHeadline).
+ * The game a channel is streaming, for the headline. Lives in src/caption.mjs
+ * with the headline table; this is only the lookup and its cache.
+ *
+ * Cached for half an hour because a streamer changes category a few times a
+ * night at most, and a clip is not worth a Helix call. Every failure path
+ * answers null rather than throwing: an unknown game costs a vaguer headline,
+ * and nothing about a rendered clip should depend on an API being reachable.
  */
-const HOOKS = {
-  funny:   'chat lost it at this GTA 6 moment',
-  shock:   'chat could not believe this',
-  hype:    'chat went crazy at this',
-  fail:    'it all went wrong right here',
-  scary:   'chat was not ready for this',
-  unclear: 'chat erupted at this moment',
-};
+const GAME_TTL_MS = 30 * 60_000;
+const gameCache = new Map();
+
+async function gameFor(ch) {
+  const hit = gameCache.get(ch);
+  if (hit && Date.now() - hit.at < GAME_TTL_MS) return hit.game;
+  try {
+    const [stream] = await getStreamsByLogin([ch]);
+    const game = stream?.gameName || null;
+    gameCache.set(ch, { game, at: Date.now() });
+    return game;
+  } catch (e) {
+    console.log(`[${ch}]   (category lookup failed: ${String(e.message).slice(0, 80)})`);
+    return hit?.game ?? null;
+  }
+}
 
 /**
  * Per-channel framing. Scaling past canvas width crops the sides, and which side
@@ -236,11 +249,15 @@ for (const ch of channels) {
       }
 
       const out = `clips/${ch}-${spike.id}-${cls.kind}.mp4`;
+      // Once, and reused below: the headline burned into the video and the one
+      // stored on the queue row have to be the same string, and a second call
+      // could answer differently once a lookup sits behind it.
+      const hook = hookFor(cls.kind, { game: await gameFor(ch) });
       try {
         const r = await renderClip({
           input: ex.path, startSec: ex.offsetSec,
           durationSec: spike.durationMs / 1000, out,
-          hook: HOOKS[cls.kind] || HOOKS.unclear,
+          hook,
           chatLines: lines.slice(0, 2),
           tmpDir: 'clips/.captions',
           ...(CHANNEL_LAYOUT[ch] || {}),
@@ -266,7 +283,7 @@ for (const ch of channels) {
         try {
           enqueue({
             channel: ch, peakAt: spike.peakAt, clipPath: r.out,
-            kind: cls.kind, score: sc, why, hook: HOOKS[cls.kind] || HOOKS.unclear,
+            kind: cls.kind, score: sc, why, hook,
             chatLines: lines.slice(0, 4),
             source: USE_MODEL ? 'model' : 'heuristic',
             durationMs: spike.durationMs,
