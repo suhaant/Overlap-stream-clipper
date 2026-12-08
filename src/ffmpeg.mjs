@@ -25,7 +25,8 @@ function probe(bin) {
       encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
     });
     const has = (f) => new RegExp(`\\b${f}\\b`).test(filters);
-    return { bin, drawtext: has('drawtext'), subtitles: has('subtitles'), gblur: has('gblur') };
+    return { bin, drawtext: has('drawtext'), subtitles: has('subtitles'),
+      ass: has('ass'), gblur: has('gblur') };
   } catch {
     return null;
   }
@@ -48,6 +49,21 @@ export function ffmpegInfo() {
 
 export const ffmpegBin = () => ffmpegInfo().bin;
 export const canBurnText = () => ffmpegInfo().drawtext;
+/** Word-timed captions need libass; the slim core build has neither it nor drawtext. */
+export const canBurnAss = () => ffmpegInfo().ass;
+
+/**
+ * Make a path safe inside a filtergraph option value.
+ *
+ * A filtergraph is one argv element, so spaces are fine, but `:` separates
+ * options, `'` quotes, and `\` escapes -- an unescaped one of those in a
+ * path turns `ass=filename=...` into a syntax error or, worse, a filter that
+ * silently reads the wrong file.
+ */
+export const escapeFilterPath = (p) => String(p)
+  .replace(/\\/g, '\\\\')
+  .replace(/:/g, '\\:')
+  .replace(/'/g, "\\'");
 
 /** Fonts we can hand to drawtext. Arial Bold reads well at small sizes on video. */
 export function pickFont() {

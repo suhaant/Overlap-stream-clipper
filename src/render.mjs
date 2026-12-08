@@ -1,8 +1,9 @@
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { ffmpegBin, canBurnText, pickFont } from './ffmpeg.mjs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join } from 'node:path';
+import { canBurnAss, canBurnText, escapeFilterPath, ffmpegBin, pickFont } from './ffmpeg.mjs';
 import { captionFilters } from './caption.mjs';
+import { cuesToAss } from './transcribe.mjs';
 
 const ffprobeBin = () => ffmpegBin().replace(/ffmpeg$/, 'ffprobe');
 
@@ -46,7 +47,7 @@ export const LAYOUT = { videoScale: 1.63, videoOffsetY: 0.125, cropAnchorX: 0.5,
 
 export function renderClip({
   input, startSec, durationSec, out,
-  hook, chatLines = [],
+  hook, chatLines = [], cues = [],
   width = 1080, height = 1920,
   videoScale = LAYOUT.videoScale,
   videoOffsetY = LAYOUT.videoOffsetY,
@@ -97,6 +98,21 @@ export function renderClip({
     warnings.push('ffmpeg has no drawtext; captions skipped');
   }
 
+  // Word-timed speech, burned last so it sits over the hook and the chat.
+  // libass does the timing and the outline; thirty cues as drawtext filters
+  // would be thirty `enable=between(t,..)` expressions in one filter string.
+  let spoken = 0;
+  if (cues.length && canBurnAss()) {
+    const dir = tmpDir || `${dirname(out)}/.captions`;
+    mkdirSync(dir, { recursive: true });
+    const assFile = join(dir, `${basename(out, extname(out))}.ass`);
+    writeFileSync(assFile, cuesToAss(cues, { width, height }));
+    last += `,ass=filename='${escapeFilterPath(assFile)}'`;
+    spoken = cues.length;
+  } else if (cues.length) {
+    warnings.push('ffmpeg has no libass; spoken captions skipped');
+  }
+
   chain.push(`${last},format=yuv420p[v]`);
 
   const args = [
@@ -122,7 +138,7 @@ export function renderClip({
     ff.stderr.on('data', (d) => { err += d; });
     ff.on('error', reject);
     ff.on('close', (code) => code === 0
-      ? resolve({ out, width, height, durationSec, captioned, warnings,
+      ? resolve({ out, width, height, durationSec, captioned, spoken, warnings,
                   layout: { scaledW, scaledH, overlayX, overlayY, videoTop, videoBottom } })
       : reject(new Error(`ffmpeg exited ${code}: ${err.slice(0, 700)}`)));
   });
