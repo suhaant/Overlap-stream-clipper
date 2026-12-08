@@ -279,3 +279,45 @@ Overlap's own GTA 6 guide is blunt that monetized GTA content is "tolerated, not
 story spoilers and in-game radio music (Content ID) as the main takedown risks. Reading public chat
 is uncontroversial; capturing and reposting footage is not. A spoiler-and-music guardrail belongs in
 this pipeline before anything it produces gets published, and is the next thing to build.
+
+### Spoken captions
+
+The headline used to be the whole caption: `hookFor(kind, game)`, six classifier
+labels and a Twitch category. Neither input knows what happened in the clip, so
+51 clips carried 7 distinct captions and 41% of them said "chat erupted at this
+moment".
+
+The clip channels that work do not write a headline. They burn the speech, two
+to four words at a time, synced to the audio. That needs transcription, not
+comprehension -- the words were in the audio track all along.
+
+Setup, once:
+
+```
+brew install whisper-cpp
+bash tools/fetch-model.sh
+```
+
+After that `watch.mjs` transcribes each clip's source window before rendering
+(about a second for thirty seconds of audio on an M-series machine), burns the
+cues with libass, and puts the spoken line on the queue row as `title`.
+
+Three guards decide whether anything is burned at all, because a wrong caption
+in a video is worse than no caption:
+
+| refused when | why |
+| --- | --- |
+| the detected language is not English | a third of the recorded channels are not, and whisper will invent English over Russian |
+| under 2s of actual speech | what comes back from a silent clip is noise fitted to words |
+| mean token confidence under 0.6 | the model telling you it guessed |
+
+Measured over the 46 pending clips: **27 captionable (59%)**, 1.0s per clip,
+confidence median 0.83. Of the 19 refusals, 18 were the language gate
+(ru 8, ja 3, fr 3, ko 2, zh 2) and one was confidence.
+
+**What it transcribes is whatever is loudest.** On a Just Chatting or reaction
+clip that is the streamer. On a story game with voiced dialogue it is the game:
+one hasanabi clip captioned cleanly, and every word of it was the game character
+Rosebud, not hasanabi. The captions are still what is happening in the clip, but
+they are not reliably the streamer's voice, and nothing here can tell you which
+one you got.

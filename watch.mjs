@@ -7,6 +7,7 @@ import { classify, score } from './src/classify.mjs';
 import { chatHighlights, hookFor } from './src/caption.mjs';
 import { StreamBuffer } from './src/buffer.mjs';
 import { renderClip } from './src/render.mjs';
+import { captionable, cuesFrom, titleFrom, transcribe } from './src/transcribe.mjs';
 import { OnlineDetector, toCandidate, calibrationFor } from './src/online.mjs';
 import { loadModel, scorerFor } from './src/score.mjs';
 import { ClipDeduper } from './src/dedupe.mjs';
@@ -254,10 +255,39 @@ for (const ch of channels) {
       // could answer differently once a lookup sits behind it.
       const hook = hookFor(cls.kind, { game: await gameFor(ch) });
       try {
+        /**
+         * What was actually said, before the render, so the words can be burned
+         * in rather than pasted over afterwards. Transcribing the source window
+         * costs about a second for a thirty-second clip; a pass over the
+         * finished mp4 would cost a whole second encode.
+         *
+         * Every failure here is a fallback, never a dropped clip: the hook still
+         * goes on, and the reason rides along on the queue row so a reviewer can
+         * see why a clip has no spoken captions instead of guessing.
+         */
+        let cues = [];
+        let spokenTitle = null;
+        let spokenWhy = null;
+        const asr = await transcribe(ex.path, {
+          startSec: ex.offsetSec, durationSec: spike.durationMs / 1000,
+        });
+        const gate = captionable(asr);
+        if (gate.ok) {
+          cues = cuesFrom(asr.words);
+          // The cut window is centred on the peak, so the line spoken halfway
+          // through is the line the clip is about.
+          spokenTitle = titleFrom(asr.words, { peakMs: spike.durationMs / 2 });
+          console.log(`[${ch}]   heard ${asr.words.length} words `
+            + `(${asr.language}, conf ${asr.confidence.toFixed(2)})`);
+        } else {
+          spokenWhy = gate.reason;
+          console.log(`[${ch}]   no spoken captions: ${gate.reason}`);
+        }
+
         const r = await renderClip({
           input: ex.path, startSec: ex.offsetSec,
           durationSec: spike.durationMs / 1000, out,
-          hook,
+          hook, cues,
           chatLines: lines.slice(0, 2),
           tmpDir: 'clips/.captions',
           ...(CHANNEL_LAYOUT[ch] || {}),
@@ -284,6 +314,8 @@ for (const ch of channels) {
           enqueue({
             channel: ch, peakAt: spike.peakAt, clipPath: r.out,
             kind: cls.kind, score: sc, why, hook,
+            // What was said, so review and the title do not have to guess.
+            title: spokenTitle, spokenCues: cues.length, spokenWhy,
             chatLines: lines.slice(0, 4),
             source: USE_MODEL ? 'model' : 'heuristic',
             durationMs: spike.durationMs,

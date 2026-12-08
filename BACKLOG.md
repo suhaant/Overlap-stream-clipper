@@ -138,3 +138,23 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   produced audio only -- the `.raw-*.ts` sources are gone, so the cause has to
   be caught the next time it happens. Worth a counter on renders that finish
   under a second.
+
+- **Spoken captions cannot tell the streamer from the game.** whisper hears the
+  mixed audio. `hasanabi-1796014027838` transcribes perfectly and every word is
+  the game character Rosebud reading dialogue, not hasanabi. For reaction
+  content this is the streamer and exactly right; for story games it is the
+  game. Separating them needs either a voice fingerprint per channel or a
+  source-separation pass, and neither is worth it until there is evidence the
+  wrong one hurts a clip.
+- **Non-English clips get no spoken captions at all.** 19 of 46 pending clips
+  are refused, 18 of them on language (ru 8, ja 3, fr 3, ko 2, zh 2). whisper
+  can translate rather than transcribe (`-tr`), which would caption them in
+  English. Untested, and a translated caption is a different product decision
+  than a transcribed one -- ask before building it.
+- **Profanity goes straight into the burned caption.** One measured clip burns
+  "FUCKS!" at 92pt. YouTube will take it, advertisers will not, and the clip
+  channels mostly mask it. A mask list is easy; whether to mask is not my call.
+- **The old hook and the spoken caption can both be on screen.** Right now the
+  headline still burns at the top while the cues run at the centre. The
+  reference clips show only one. Decide whether the hook becomes a first-two-
+  seconds title card or goes away when captions exist.
