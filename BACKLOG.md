@@ -42,7 +42,7 @@ Tick items off, and add new ones as they surface.
 - [ ] Unverified quota assumption: the default YouTube Data API quota allows only a handful of uploads a day (each costs 1600 units of 10000), and unaudited API projects may be forced private. Confirm in the Cloud console before relying on this
 - [ ] TikTok and Reels posters: same `{platform, upload(clip)}` shape as `youtubePoster`; both need app review / a Business account, so not buildable blind
 - [ ] Posting is manual (`npm run post`). Auto-posting on approval is deliberately not built; decide once precision on approved clips is measured
-- [ ] Upload retries on transient 5xx are not implemented (failed -> re-approve by hand); resumable sessions would allow resuming a half-sent file
+- [x] Upload retries: 5xx/network errors on session init and byte PUT retry with backoff; the PUT resumes via a `bytes */total` status query so a lost success response cannot double-post (src/post.mjs, tested against the fake). Untested against real Google: check on the first live run that 308 + `Range` matches
 - [ ] Rights gate before post: spoiler and in-game-radio checks (see Rights and safety) should block `approve`, not just be reviewed by eye
 
 ## Output quality

@@ -160,7 +160,7 @@ test('an ordinary failure fails that clip and carries on', async () => {
   const { q, mk } = setup();
   const a = mk(1), b = mk(2);
   approve(a, undefined, q); approve(b, undefined, q);
-  const g = fakeGoogle({ put: (n) => (n === 1 ? json({}, 500) : null) });
+  const g = fakeGoogle({ put: (n) => (n === 1 ? json({}, 400) : null) });
   const res = await postApproved({ poster: youtubePoster({ fetchImpl: g.fetchImpl, credentials: CREDS }), queuePath: q, dryRun: false });
   assert.deepEqual(res.map(r => r.status), ['failed', 'posted']);
 });
@@ -279,4 +279,68 @@ test('probeVideo asks ffprobe for the file it was given, quietly', async () => {
   assert.equal(seen.bin, 'ffprobe');
   assert.ok(seen.args.includes('clips/a b.mp4'), 'the path is passed as one argv entry, not a shell string');
   assert.ok(seen.args.includes('-v') && seen.args.includes('error'));
+});
+
+// --- transient failures: resume, never duplicate ---------------------------
+
+const noSleep = async () => {};
+const mkPoster = (g, extra = {}) => youtubePoster({
+  fetchImpl: g.fetchImpl, credentials: CREDS, sleep: noSleep,
+  readFile: async () => Buffer.from('0123456789'), ...extra,
+});
+const isStatusQuery = (c) => c.init.headers?.['content-range']?.startsWith('bytes */');
+
+test('a 5xx on the byte PUT asks the session what it has and resumes from there', async () => {
+  const g = fakeGoogle({
+    put: (n, init) => {
+      if (n === 1) return new Response('', { status: 503 });
+      if (init.headers['content-range']?.startsWith('bytes */')) {
+        return new Response('', { status: 308, headers: { range: 'bytes=0-3' } });
+      }
+      return null;
+    },
+  });
+  const out = await mkPoster(g).upload({ path: 'x', row: {} });
+  assert.equal(out.id, 'vid123');
+  const puts = g.calls.filter(c => c.url === 'https://up.example/session1');
+  assert.equal(puts.length, 3, 'send, status query, resume');
+  assert.ok(isStatusQuery(puts[1]));
+  assert.equal(puts[2].init.headers['content-range'], 'bytes 4-9/10');
+  assert.equal(puts[2].init.body.length, 6, 'only the missing bytes are re-sent');
+});
+
+test('if the lost response had actually finished the upload, it is not sent again', async () => {
+  const g = fakeGoogle({
+    put: (n, init) => {
+      if (n === 1) throw new TypeError('fetch failed');
+      if (isStatusQuery({ init })) return json({ id: 'already' });
+      return null;
+    },
+  });
+  const out = await mkPoster(g).upload({ path: 'x', row: {} });
+  assert.equal(out.id, 'already');
+  assert.equal(g.calls.filter(c => c.url.includes('session1') && !isStatusQuery(c)).length, 1,
+    'the bytes went out exactly once');
+});
+
+test('an expired session (404 on the status query) is a failure, not a loop', async () => {
+  const g = fakeGoogle({
+    put: (n, init) => (isStatusQuery({ init }) ? new Response('', { status: 404 }) : new Response('', { status: 500 })),
+  });
+  await assert.rejects(mkPoster(g).upload({ path: 'x', row: {} }), /404/);
+});
+
+test('persistent 5xx gives up after the retry budget, with backoff between tries', async () => {
+  const waits = [];
+  const g = fakeGoogle({ put: (n, init) => (isStatusQuery({ init }) ? new Response('', { status: 308 }) : new Response('', { status: 502 })) });
+  await assert.rejects(mkPoster(g, { retries: 2, sleep: async (ms) => { waits.push(ms); } }).upload({ path: 'x', row: {} }), /502/);
+  assert.deepEqual(waits, [1000, 2000]);
+});
+
+test('session init is retried on a 5xx; a 4xx is final', async () => {
+  const g = fakeGoogle({ init: (n) => (n === 1 ? new Response('', { status: 500 }) : null) });
+  assert.equal((await mkPoster(g).upload({ path: 'x', row: {} })).id, 'vid123');
+  const bad = fakeGoogle({ init: () => new Response('', { status: 403 }) });
+  await assert.rejects(mkPoster(bad).upload({ path: 'x', row: {} }), /403/);
+  assert.equal(bad.calls.filter(c => c.url.includes('resumable')).length, 1);
 });

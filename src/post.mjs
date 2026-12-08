@@ -128,6 +128,8 @@ export function youtubePoster({
   readFile = fsReadFile,
   privacy = 'private',
   now = Date.now,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  retries = 3,
 } = {}) {
   let token = null;   // { value, expiresAt }
 
@@ -172,13 +174,74 @@ export function youtubePoster({
       { quota, auth: res.status === 401 });
   }
 
+  const transient = (res) => res.status >= 500 && res.status < 600;
+
+  /** Retry a request on a 5xx or a thrown network error, with backoff. Anything else is final. */
+  async function withRetry(send) {
+    for (let attempt = 0; ; attempt++) {
+      let res = null;
+      try { res = await send(); } catch (e) { if (attempt >= retries) throw e; }
+      if (res && (!transient(res) || attempt >= retries)) return res;
+      await sleep(1000 * 2 ** attempt);
+    }
+  }
+
+  /**
+   * PUT the bytes, resuming rather than restarting when the connection fails.
+   *
+   * A clip is a few MB, but a failure at 90% that restarts from zero still
+   * costs a retry the upload did not need, and more importantly a PUT whose
+   * response was lost may have SUCCEEDED: blindly re-sending could create the
+   * video twice. So after any 5xx or thrown error we ask the session what it
+   * has (`bytes *` + total, no body) and act on the answer: 200/201 means it
+   * finished and the answer is the video; 308 carries the received range.
+   * 404/410 means the session is gone, which is a real failure.
+   */
+  async function sendBytes(session, bytes) {
+    const total = bytes.length;
+    let start = 0;
+    let res = null;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await authed(session, {
+          method: 'PUT',
+          headers: start === 0
+            ? { 'content-type': 'video/mp4', 'content-length': String(total) }
+            : { 'content-type': 'video/mp4', 'content-length': String(total - start),
+                'content-range': `bytes ${start}-${total - 1}/${total}` },
+          body: start === 0 ? bytes : bytes.subarray(start),
+        });
+        if (!transient(res)) return res;
+      } catch (e) {
+        if (attempt >= retries) throw e;
+        res = null;
+      }
+      if (attempt >= retries) return res;
+      await sleep(1000 * 2 ** attempt);
+      let status;
+      try {
+        status = await authed(session, {
+          method: 'PUT',
+          headers: { 'content-length': '0', 'content-range': `bytes */${total}` },
+        });
+      } catch { continue; }   // the next loop sends again from the same offset
+      if (status.status === 200 || status.status === 201) return status;
+      if (status.status === 308) {
+        const m = /bytes=\d+-(\d+)/.exec(status.headers.get('range') ?? '');
+        start = m ? Number(m[1]) + 1 : 0;
+      } else if (!transient(status)) return status;   // 404/410: session expired
+    }
+  }
+
   return {
     platform: 'youtube',
     async upload(clip) {
       const bytes = await readFile(clip.path);
       const meta = buildMetadata(clip.row ?? {}, { privacy });
 
-      const init = await authed(`${UPLOAD_URL}?uploadType=resumable&part=snippet,status`, {
+      // Opening a session creates nothing until bytes arrive, so retrying it on
+      // a 5xx or a dropped connection cannot duplicate a video.
+      const init = await withRetry(() => authed(`${UPLOAD_URL}?uploadType=resumable&part=snippet,status`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json; charset=UTF-8',
@@ -186,18 +249,14 @@ export function youtubePoster({
           'x-upload-content-length': String(bytes.length),
         },
         body: JSON.stringify(meta),
-      });
+      }));
       if (!init.ok) throw await fail(init, 'upload session');
       const session = init.headers.get('location');
       if (!session) throw new PostError('youtube upload session returned no Location');
 
       // The session URL is pre-authorised and carries its own credentials, but
       // sending the bearer token is harmless and some proxies require it.
-      const put = await authed(session, {
-        method: 'PUT',
-        headers: { 'content-type': 'video/mp4', 'content-length': String(bytes.length) },
-        body: bytes,
-      });
+      const put = await sendBytes(session, bytes);
       if (!put.ok) throw await fail(put, 'upload');
       const json = await put.json();
       if (!json.id) throw new PostError('youtube upload response had no video id');
