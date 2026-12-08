@@ -167,3 +167,13 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   -- and it is the clearest false positive in the queue. This is a detector
   problem, not a caption one; the caption stage only made it visible by trying
   to caption the silence.
+
+- **Cue timings are coarser than the reference clips.** whisper's token
+  offsets come from the segment decoder, so a cue can sit for four seconds on
+  one word ("controversial." held 13.9-18.5 on a ludwig clip) where the clip
+  channels change every half-second to a second. Tried `-dtw small`, which is
+  meant to give token-level timestamps: it ran clean and produced byte-
+  identical offsets with `t_dtw` still unset, so it is not the one-flag fix it
+  looks like. The avenues left are `--split-on-word` with a short `--max-len`,
+  a VAD pass to tighten segment edges, or interpolating word times across a
+  segment by character count. None tried.
