@@ -23,3 +23,6 @@ web/before-after.png
 
 # Trained artifact: regenerate with `npm run train`, do not review weights in diffs
 data/model.json
+
+# whisper ggml weights: ~500 MB, fetched by tools/fetch-model.sh
+models/
