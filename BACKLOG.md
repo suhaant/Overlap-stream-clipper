@@ -159,3 +159,11 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   headline still burns at the top while the cues run at the centre. The
   reference clips show only one. Decide whether the hook becomes a first-two-
   seconds title card or goes away when captions exist.
+
+- **The detector clipped a Twitch commercial break and scored it 82.**
+  `kr1stw-mdl_1796738341474` is thirty seconds of "Commercial break in
+  progress" on a purple card. Chat spiked, so the model fired. An ad break is
+  cheap to recognise -- a near-static frame, the Twitch wordmark, no game audio
+  -- and it is the clearest false positive in the queue. This is a detector
+  problem, not a caption one; the caption stage only made it visible by trying
+  to caption the silence.

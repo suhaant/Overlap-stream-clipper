@@ -71,9 +71,13 @@ export function wordsFromJson(json) {
       }
     }
   }
+  // The token filter above cannot catch an annotation whisper split across
+  // tokens -- "[", "Music", "]" are three ordinary-looking tokens that only
+  // become [Music] once joined. A live kr1stw clip captioned "[MUSIC] [MUSIC]"
+  // over a Twitch ad break because of exactly this.
   return words
     .map(({ ps, ...w }) => ({ ...w, p: ps.reduce((a, b) => a + b, 0) / ps.length }))
-    .filter((w) => w.text.length > 0);
+    .filter((w) => w.text.length > 0 && !ANNOTATION.test(w.text));
 }
 
 /** Mean per-word confidence, 0 when there is nothing to be confident about. */
@@ -255,6 +259,12 @@ export async function transcribe(mediaPath, {
 
 export const CAPTION_MIN_CONFIDENCE = 0.6;
 export const CAPTION_MIN_SPEECH_SECONDS = 2;
+/**
+ * Two words over thirty seconds is not speech the clip is about, whatever the
+ * confidence says. The live clip that forced this had 20.4 seconds of
+ * "speech" and a vocabulary of exactly one annotation.
+ */
+export const CAPTION_MIN_WORDS = 3;
 
 /**
  * Should these captions be burned in? Returns a reason when not, because
@@ -262,11 +272,14 @@ export const CAPTION_MIN_SPEECH_SECONDS = 2;
  */
 export function captionable(result, {
   language = 'en', minConfidence = CAPTION_MIN_CONFIDENCE,
-  minSpeech = CAPTION_MIN_SPEECH_SECONDS,
+  minSpeech = CAPTION_MIN_SPEECH_SECONDS, minWords = CAPTION_MIN_WORDS,
 } = {}) {
   if (!result) return { ok: false, reason: 'transcription did not run' };
   if (language && result.language && result.language !== language) {
     return { ok: false, reason: `spoken language is ${result.language}, not ${language}` };
+  }
+  if ((result.words?.length ?? 0) < minWords) {
+    return { ok: false, reason: `only ${result.words?.length ?? 0} words` };
   }
   if (result.speechSeconds < minSpeech) {
     return { ok: false, reason: `only ${result.speechSeconds.toFixed(1)}s of speech` };

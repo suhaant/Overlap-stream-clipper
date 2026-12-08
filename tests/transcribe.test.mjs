@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   captionable, cuesFrom, cuesToAss, meanConfidence, speechSeconds, titleFrom, transcribe,
-  wordsFromJson, CAPTION_MIN_CONFIDENCE,
+  wordsFromJson, CAPTION_MIN_CONFIDENCE, CAPTION_MIN_WORDS,
 } from '../src/transcribe.mjs';
 
 /**
@@ -205,7 +205,10 @@ test('space before punctuation is closed up', () => {
 
 // ---- the guards ------------------------------------------------------------
 
-const good = { language: 'en', confidence: 0.9, speechSeconds: 12, words: [W('a', 0, 1)] };
+const good = {
+  language: 'en', confidence: 0.9, speechSeconds: 12,
+  words: [W('dolphins', 0, 400), W('are', 400, 700), W('violent.', 700, 1200)],
+};
 
 test('a confident english clip with speech is captionable', () => {
   assert.deepEqual(captionable(good), { ok: true });
@@ -327,4 +330,51 @@ test('startSec 0 is a window, not a missing one', async () => {
   });
   assert.ok(calls[0].args.includes('-ss'));
   assert.equal(calls[0].args[calls[0].args.indexOf('-ss') + 1], '0');
+});
+
+// ---- what a live ad break taught this ---------------------------------------
+// kr1stw clipped a Twitch commercial break, and the caption stage burned
+// "[MUSIC] [MUSIC]" onto it. Two separate holes, both below.
+
+test('an annotation split across tokens is dropped once it is joined', () => {
+  // Whisper does not emit " [Music]" as one token. It emits " [", "Music",
+  // "]" -- three tokens that each pass a per-token filter and only become an
+  // annotation after they are joined into a word.
+  const words = wordsFromJson(doc(seg(
+    tok(' [', 0, 100), tok('Music', 100, 200), tok(']', 200, 300),
+    tok(' really', 1000, 1400), tok(' happened', 1400, 1900),
+  )));
+  assert.deepEqual(words.map((w) => w.text), ['really', 'happened']);
+});
+
+test('a parenthesised annotation is dropped the same way', () => {
+  const words = wordsFromJson(doc(seg(
+    tok(' (', 0, 100), tok('laughs', 100, 200), tok(')', 200, 300), tok(' no', 400, 600),
+  )));
+  assert.deepEqual(words.map((w) => w.text), ['no']);
+});
+
+test('a bracket inside real speech does not delete the word', () => {
+  const words = wordsFromJson(doc(seg(tok(' wait', 0, 100), tok('[', 100, 150), tok('what', 150, 300))));
+  assert.deepEqual(words.map((w) => w.text), ['wait[what']);
+});
+
+test('two words over thirty seconds is refused however confident', () => {
+  // The live clip: 20.4s of "speech", confidence 0.62, language en -- it
+  // passed every gate there was, and had a vocabulary of one annotation.
+  const r = captionable({ language: 'en', confidence: 0.95, speechSeconds: 20.4,
+    words: [W('oh', 0, 500), W('no', 19000, 20400)] });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /only 2 words/);
+});
+
+test('exactly the word floor is accepted', () => {
+  const words = Array.from({ length: CAPTION_MIN_WORDS }, (_, i) => W(`w${i}`, i * 500, i * 500 + 400));
+  assert.equal(captionable({ language: 'en', confidence: 0.9, speechSeconds: 12, words }).ok, true);
+});
+
+test('a result with no words at all is refused, not crashed on', () => {
+  const r = captionable({ language: 'en', confidence: 0, speechSeconds: 0, words: [] });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /only 0 words/);
 });
