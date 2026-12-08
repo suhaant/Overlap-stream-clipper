@@ -130,3 +130,11 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   processes -- only the two collectors are. 29 clips on disk, 2 approved, 0
   posted. Starting it is a decision about machine load beside the recorders,
   not a missing feature.
+
+- **Two clips rendered with no video stream.** `ohnepixel-1795968962469` and
+  `ohnepixel-1795969025828`, both from 2026-11-29, are 2,510 bytes of AAC and
+  0.106s, with no video stream at all. The posting stage now refuses them
+  (`probeVideo` in `src/post.mjs`), but nothing has explained *why* the render
+  produced audio only -- the `.raw-*.ts` sources are gone, so the cause has to
+  be caught the next time it happens. Worth a counter on renders that finish
+  under a second.

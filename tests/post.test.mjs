@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { enqueue, approve, readQueue, setState } from '../src/queue.mjs';
-import { youtubePoster, youtubeCredentials, buildMetadata, postApproved } from '../src/post.mjs';
+import { youtubePoster, youtubeCredentials, buildMetadata, postApproved, probeVideo, MIN_CLIP_SECONDS } from '../src/post.mjs';
 
 /**
  * The upload protocol, driven against a fake Google. These prove the code does
@@ -184,4 +184,99 @@ test('if the queue cannot record a live upload, say so loudly and stop', async (
     upload: async () => { setState(a, 'posted', { platform: 'youtube', url: 'u' }, q); return { id: 'v', url: 'https://youtube.com/shorts/v' }; },
   };
   await assert.rejects(postApproved({ poster, queuePath: q, dryRun: false }), /IS LIVE at https:\/\/youtube\.com\/shorts\/v/);
+});
+
+// ---- the render that produced no picture -----------------------------------
+// Two clips in the real queue are 2,510 bytes of AAC and no video stream. The
+// only guard was `size > 0`, which they pass, so they were one approval away
+// from being uploaded to a real channel.
+
+const probeSaying = (v) => async () => v;
+
+test('a clip with no video stream is skipped, never uploaded', async () => {
+  const { q, mk } = setup();
+  const a = mk(1), b = mk(2);
+  approve(a, undefined, q); approve(b, undefined, q);
+  const g = fakeGoogle();
+  const poster = youtubePoster({ fetchImpl: g.fetchImpl, credentials: CREDS });
+  const res = await postApproved({
+    poster, queuePath: q, dryRun: false,
+    probe: async (path) => (path.includes('1.mp4')
+      ? { hasVideo: false, durationSec: 0.106 }
+      : { hasVideo: true, durationSec: 30 }),
+  });
+  assert.deepEqual(res.map(r => [r.id, r.status]), [[a, 'skipped'], [b, 'posted']]);
+  assert.equal(res[0].reason, 'no video stream');
+  assert.equal(readQueue(q).get(a).state, 'approved', 'still approved: a re-render can fix it');
+  assert.equal(g.calls.filter(c => c.url.includes('uploadType=resumable')).length, 1,
+    'exactly one upload was started, for the clip that has a picture');
+});
+
+test('a clip shorter than the floor is skipped and says how short', async () => {
+  const { q, mk } = setup();
+  const a = mk(1); approve(a, undefined, q);
+  const res = await postApproved({
+    poster: youtubePoster({ fetchImpl: fakeGoogle().fetchImpl, credentials: CREDS }),
+    queuePath: q, dryRun: false,
+    probe: probeSaying({ hasVideo: true, durationSec: 0.4 }),
+  });
+  assert.deepEqual(res.map(r => r.status), ['skipped']);
+  assert.match(res[0].reason, /0\.40s/);
+});
+
+test('a clip exactly at the floor is kept: the guard is for accidents, not short clips', async () => {
+  const { q, mk } = setup();
+  const a = mk(1); approve(a, undefined, q);
+  const res = await postApproved({
+    poster: youtubePoster({ fetchImpl: fakeGoogle().fetchImpl, credentials: CREDS }),
+    queuePath: q, dryRun: false,
+    probe: probeSaying({ hasVideo: true, durationSec: MIN_CLIP_SECONDS }),
+  });
+  assert.deepEqual(res.map(r => r.status), ['posted']);
+});
+
+test('an inconclusive probe still uploads: no ffprobe must not mean no posting', async () => {
+  const { q, mk } = setup();
+  const a = mk(1); approve(a, undefined, q);
+  const res = await postApproved({
+    poster: youtubePoster({ fetchImpl: fakeGoogle().fetchImpl, credentials: CREDS }),
+    queuePath: q, dryRun: false,
+    probe: probeSaying(null),
+  });
+  assert.deepEqual(res.map(r => r.status), ['posted']);
+});
+
+test('the dry run reports the same skip, so review shows it before an upload is possible', async () => {
+  const { q, mk } = setup();
+  const a = mk(1); approve(a, undefined, q);
+  const res = await postApproved({
+    queuePath: q, probe: probeSaying({ hasVideo: false, durationSec: 0.106 }),
+  });
+  assert.deepEqual(res.map(r => r.status), ['skipped']);
+});
+
+test('probeVideo reads ffprobe json, and answers null when it cannot tell', async () => {
+  const out = {
+    streams: [{ codec_type: 'audio' }, { codec_type: 'video' }],
+    format: { duration: '30.033' },
+  };
+  assert.deepEqual(
+    await probeVideo('clip.mp4', { run: async () => ({ stdout: JSON.stringify(out) }) }),
+    { hasVideo: true, durationSec: 30.033 });
+
+  assert.deepEqual(
+    await probeVideo('clip.mp4', { run: async () => ({ stdout: JSON.stringify({ streams: [{ codec_type: 'audio' }], format: { duration: '0.106' } }) }) }),
+    { hasVideo: false, durationSec: 0.106 });
+
+  // ffprobe absent, or a file it refuses: a real answer is unavailable.
+  assert.equal(await probeVideo('clip.mp4', { run: async () => { throw new Error('ENOENT'); } }), null);
+  assert.equal(await probeVideo('clip.mp4', { run: async () => ({ stdout: 'not json' }) }), null);
+});
+
+test('probeVideo asks ffprobe for the file it was given, quietly', async () => {
+  let seen;
+  await probeVideo('clips/a b.mp4', { run: async (bin, args) => { seen = { bin, args }; return { stdout: '{}' }; } });
+  assert.equal(seen.bin, 'ffprobe');
+  assert.ok(seen.args.includes('clips/a b.mp4'), 'the path is passed as one argv entry, not a shell string');
+  assert.ok(seen.args.includes('-v') && seen.args.includes('error'));
 });
