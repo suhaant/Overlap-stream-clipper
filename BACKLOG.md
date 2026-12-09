@@ -205,3 +205,24 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
 - [ ] The veto only sees the clip it was handed. A moment that starts static and
   erupts two seconds later scores low overall and is dropped. Scoring the
   second half separately would catch it, and costs nothing extra
+
+- [ ] Both stream recorders died within 2 seconds of each other and stayed
+  down 3.4 minutes (sasavot 12:30:30-12:33:56, nickmercs 12:30:26-12:33:47).
+  Two fires landed in the hole and produced no clip. Simultaneity rules out a
+  per-stream fault, and it was not token expiry -- the manifests were 13
+  minutes old. Recovery worked, but 3.4 minutes is far longer than the 1s/2s
+  backoff implies for a first attempt, so yt-dlp was probably failing to
+  resolve throughout. Nothing in the exported run file records that a fire
+  lost its footage, so a later check-fires scores these as misses when they
+  were never given a chance
+- [ ] Demand ranking and English-only captions now work against each other.
+  sasavot is the top-ranked channel at 8.29 clips/hour and is Russian, so all
+  three of its clips this run got zero spoken cues and fell back to the
+  generic hook. The better the targeting, the more often the caption stage has
+  nothing to say. Either caption non-English speech or let the ranking know
+  the caption stage has a language
+- [ ] The veto drops 56% of fires on a react stream against 6.1% on the
+  historical sample, because a paused video player is stiller than anything in
+  that sample. Not a fault -- but it means the drop rate is channel-shaped,
+  and a channel that is mostly paused video would have most of its fires
+  removed. Worth watching before the threshold is trusted everywhere

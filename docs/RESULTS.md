@@ -435,3 +435,62 @@ combined **47**.
 One clear miss: `bratishkinoff` averages 0.42 clips/hour over a day and had 16
 clipped moments in the scored hour. A 24-hour mean washes out a channel that
 is big occasionally, which is a real weakness of this signal and not a bug.
+
+---
+
+## First live run with audio and the veto (2026-12-09)
+
+45 minutes on `sasavot` and `nickmercs`, both chosen by the new demand
+ranking rather than the alphabet. 13 fires.
+
+| outcome                        | n  |
+| ------------------------------ | -: |
+| clip produced                  |  6 |
+| vetoed as a still picture      |  5 |
+| lost to a recorder blackout    |  2 |
+
+Fire rates landed close to target: `sasavot` 9 fires in 45 min against a
+target of 16/hour, `nickmercs` 4 against 5/hour. Self-calibration engaged at
+20 minutes as designed and was stable — `sasavot` solved to 0.6655 from 683
+of its own scores and to the same 0.6655 from 1018.
+
+**No precision or recall here.** Twitch clip labels lag an hour or more, so
+scoring this run with `check-fires` now would undercount. The numbers below
+are about the new stages, not about whether the detector was right.
+
+### The veto did far more than its calibration predicted
+
+Five drops, **all five on `sasavot`** — 5 of its 9 fires, 56%, against the
+6.1% the 147-clip historical set implied. None on `nickmercs`.
+
+The reason is a category absent from that set: `sasavot` runs a react stream,
+watching clips and pausing them to talk. A paused video player inside a
+static desktop is the stillest thing the veto has measured — scene scores of
+0.00032 to 0.00177, where the whole historical set bottomed out at 0.00091.
+Chat erupts at what was just watched, so from chat it is indistinguishable
+from a real reaction; the footage behind it is a frozen frame.
+
+That the threshold caught a category it was never tuned for is the useful
+result. It also means 6.1% was never a general drop rate, only the rate for
+the channels that happened to be in the sample.
+
+### Audio measured on every clip, and varied
+
+7 of 7 clips carried loudness features; the baseline was never unready when a
+fire landed. The spread was real rather than clustered: −4.2 dB to +11.8 dB
+against each channel's own normal, with dead-air shares from 0% to 33%.
+
+Whether that spread predicts anything is still unanswered. It is the data
+that will answer it.
+
+### The ranking and the captions now pull against each other
+
+`sasavot` is the highest-demand channel the ranking can pick, at 8.29
+clips/hour. It is also Russian-speaking, so every one of its clips was
+rejected by the caption gate: `spoken language is ru, not en`. All three
+`sasavot` clips have zero spoken cues and fall back to the generic hook,
+while the three `nickmercs` clips got 9, 17 and 27.
+
+Ranking by clip demand and captioning only English are each defensible alone.
+Together they mean the better the targeting gets, the more often the output
+stage has nothing to say.
