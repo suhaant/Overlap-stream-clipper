@@ -38,6 +38,7 @@
     "ml-compare": "node tools/ml-compare.mjs",
     "ml-regress": "node tools/ml-regress.mjs",
     "ml-transfer": "node tools/ml-transfer.mjs",
+    "prune-frames": "node tools/prune-frames.mjs",
     "record-video": "node tools/record-video.mjs",
     "youtube-auth": "node tools/youtube-auth.mjs",
     "review": "node tools/review-server.mjs"
