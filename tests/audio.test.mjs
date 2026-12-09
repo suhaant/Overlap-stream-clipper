@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  AUDIO, SILENCE_DB, LoudnessBaseline, loudnessFeatures, measureLevels, parseLevels,
+  AUDIO, SILENCE_DB, LoudnessBaseline, loudnessFeatures, measureLevels,
+  parseLevels, pendingSegment,
 } from '../src/audio.mjs';
 
 const line = (i, t, v) => `frame:${i}    pts:${i * 24000}  pts_time:${t}\n`
@@ -208,4 +209,35 @@ test('the configured thresholds are the ones documented', () => {
   assert.equal(AUDIO.chunkSec, 0.5);
   assert.equal(AUDIO.loudDb, 6);
   assert.equal(AUDIO.quietDb, 12);
+});
+
+// ---- picking a segment to sample ---------------------------------------------
+
+const segs = (...starts) => starts.map((startMs) => ({ path: `seg-${startMs}.ts`, startMs }));
+
+test('the segment still being written is never measured', () => {
+  // ffmpeg is appending to the last one; its loudness would be a fraction of
+  // a window masquerading as a full sample.
+  assert.equal(pendingSegment(segs(1000, 2000)).startMs, 1000);
+  assert.equal(pendingSegment(segs(1000)), null, 'one segment means none complete');
+  assert.equal(pendingSegment([]), null);
+  assert.equal(pendingSegment(), null);
+});
+
+test('the newest unmeasured segment wins, not the oldest', () => {
+  // After a stall, working through the backlog would spend CPU making the
+  // baseline more stale rather than less.
+  assert.equal(pendingSegment(segs(1000, 2000, 3000, 4000), 1000).startMs, 3000);
+});
+
+test('nothing new means nothing to do', () => {
+  assert.equal(pendingSegment(segs(1000, 2000), 1000), null);
+  assert.equal(pendingSegment(segs(1000, 2000), 9999), null);
+});
+
+test('the cursor is exclusive, so a segment is never measured twice', () => {
+  const s = segs(1000, 2000, 3000);
+  const first = pendingSegment(s, 0);
+  assert.equal(first.startMs, 2000);
+  assert.equal(pendingSegment(s, first.startMs), null);
 });

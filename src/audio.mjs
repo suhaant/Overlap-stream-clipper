@@ -200,3 +200,26 @@ export function loudnessFeatures(levels, baselineDb, {
 
   return { rmsDelta, onset, loudShare, quietShare, chunks: dbs.length, measured: true };
 }
+
+/**
+ * The newest segment worth measuring, or null.
+ *
+ * Two rules, both learned from the buffer's own history:
+ *
+ * The last segment is skipped because ffmpeg is still appending to it. Reading
+ * it gives a partial window whose loudness is whatever happened in the first
+ * fraction of a second, which would enter the baseline as a real sample.
+ *
+ * And only the newest unmeasured one is taken, never a backlog. The baseline
+ * wants to know what this channel sounds like lately; working through a queue
+ * of old segments after a stall would spend CPU to make the baseline more
+ * stale, not less. `afterMs` is a timestamp rather than a set of paths so it
+ * prunes itself as the ring deletes files.
+ */
+export function pendingSegment(segments = [], afterMs = 0) {
+  const complete = segments.slice(0, -1);
+  for (let i = complete.length - 1; i >= 0; i--) {
+    if (complete[i].startMs > afterMs) return complete[i];
+  }
+  return null;
+}
