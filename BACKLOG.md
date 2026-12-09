@@ -177,3 +177,13 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   looks like. The avenues left are `--split-on-word` with a short `--max-len`,
   a VAD pass to tighten segment edges, or interpolating word times across a
   segment by character count. None tried.
+
+- **The two best-measured channels are not in the recorder's list.** `ludwig`
+  (precision 0.88, 34 clipped moments in the scored hour) and `hasanabi` are
+  not directories under `data/chat`, and `tools/live-channels.mjs` can only
+  choose among those, so neither can ever be selected however it ranks. Adding
+  a channel to the recorder is a config change, not code.
+- **24 hours is the wrong window for a channel that is big occasionally.**
+  `bratishkinoff` averages 0.42 clips/hour over a day and had 16 clipped
+  moments in one scored hour. A short recent window, or a "clipping right now"
+  rate, would catch it; the long mean cannot.

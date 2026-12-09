@@ -375,3 +375,63 @@ Re-run `check-fires` before quoting a live figure, and attach the date to it.
 `exports/benchmark-*.json` contains the held-out windows as timestamps,
 features and labels with **no chat text**, so the result can be checked
 without redistributing anyone's messages.
+
+---
+
+## Live detection, scored against the clip button
+
+Everything above is offline, against a held-out labelling. This is the live
+system: 20 recorded runs of `watch.mjs`, each scored with
+`tools/check-fires.mjs`, which asks Twitch which moments somebody actually
+pressed clip on and counts a fire as a hit when a press lands within 15s of
+its peak.
+
+Nine runs had any clip-button activity at all. The other eleven are not
+failures and not successes — nobody clipped anything during them, so there was
+nothing to find and nothing to miss.
+
+```
+precision  0.342   95% CI [0.21, 0.50]      13 hits / 38 fires
+recall     0.103   95% CI [0.06, 0.17]      13 hits / 126 real moments
+```
+
+| channel        | fired | hit | real moments | precision | recall |
+| -------------- | ----: | --: | -----------: | --------: | -----: |
+| ludwig         |     8 |   7 |           34 |      0.88 |   0.21 |
+| cohhcarnage a  |     3 |   2 |           10 |      0.67 |   0.20 |
+| ohnepixel      |     8 |   3 |           28 |      0.38 |   0.11 |
+| sasavot        |     7 |   1 |           19 |      0.14 |   0.05 |
+| hasanabi       |     8 |   0 |            4 |      0.00 |   0.00 |
+| cohhcarnage b  |     2 |   0 |           12 |      0.00 |   0.00 |
+| kr1stw         |     2 |   0 |            2 |      0.00 |   0.00 |
+| bratishkinoff  |     0 |   0 |           16 |         — |   0.00 |
+
+**Precision is about double the offline 0.165, and that is not an
+improvement** — it is an easier question. Offline asks for the top 6 of an
+hour; this asks whether anyone pressed clip near the fire.
+
+**Recall is capped by the fire budget, not by discrimination.** On ludwig the
+detector hit 7 of 8 fires into an hour holding 34 clipped moments. At 4–8
+fires an hour, recall cannot exceed ~0.24 there however good the model gets.
+Raising recall means firing more and accepting the precision cost, or
+watching better channels.
+
+**The sample is small.** 38 fires over 9 runs, and one good ludwig hour
+carries much of the precision.
+
+### Channel choice was the larger problem
+
+Eleven of twenty runs saw no clip presses. `tools/live-channels.mjs` took the
+first live channels in readdir order, which is alphabetical, so `blackufa` and
+`blusewilly_retry` won every contest they entered and neither produced a
+single press across four runs.
+
+Ranking by clips made on the channel in the last 24 hours (`src/demand.mjs`)
+tracks what the scoring measured, Spearman **0.81** on the nine channels with
+both numbers. On those nine, the alphabet picks `blackufa, blusewilly_retry` —
+**0 real moments between them** — where demand picks `sasavot, ohnepixel`, a
+combined **47**.
+
+One clear miss: `bratishkinoff` averages 0.42 clips/hour over a day and had 16
+clipped moments in the scored hour. A 24-hour mean washes out a channel that
+is big occasionally, which is a real weakness of this signal and not a bug.
