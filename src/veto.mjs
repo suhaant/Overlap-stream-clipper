@@ -14,12 +14,28 @@
  * free, and because it is a veto rather than a feature it needs no retraining
  * and no labelled data.
  *
- * HOW THE THRESHOLD WAS SET. Mean scene score was measured across 147 raw
- * extracts. The ad break sits at 0.00182, in the bottom 7%. Every clip below
- * 0.0020 was then looked at by eye: an ability menu, a champion select, a
- * sponsor bingo card, an idle avatar standing still, a desktop with a
- * screensaver, the ad break itself -- nine of the ten were plainly nothing.
- * The tenth was real gameplay with a motionless camera, and it is the price.
+ * HOW THE THRESHOLD WAS SET, AND WHAT IT DOES NOT CATCH.
+ *
+ * Mean scene score was measured across 147 raw extracts over the same ~30s
+ * window production measures, and every clip under 0.0020 was looked at by
+ * eye. Nine fall below it: two idle avatars, three game menus, a champion
+ * select, a sponsor bingo card, a desktop screensaver -- and one genuine
+ * static-camera gameplay moment, which is the price. Eight junk for one real
+ * clip, 6.1% of all fires.
+ *
+ * The ad break that motivated this module is NOT caught, and the threshold
+ * was left where it is anyway. Over the production window it scores 0.00217
+ * while a live League of Legends fight scores 0.00218 -- one part in a
+ * hundred thousand apart, so no threshold separates them. Catching the ad
+ * break means moving to 0.0022, which drops three real gameplay clips
+ * instead of one and turns an 8:1 trade into 3:1. With recall at 0.103 a
+ * clip wrongly dropped is gone, so the cheaper trade wins.
+ *
+ * An earlier version of this comment claimed the ad break was caught. That
+ * was measured over whole raw files rather than the clip window, and whole
+ * files flatter the test: an ad break is static end to end, while a gameplay
+ * raw picks up motion from the footage either side of the cut. Calibrate on
+ * the span the code actually measures.
  *
  * WHY THERE IS NO AUDIO RESCUE. The first version of this spared a still clip
  * that had a loud onset, on the theory that an ad break is quiet. Measured,

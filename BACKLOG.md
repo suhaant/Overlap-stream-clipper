@@ -188,10 +188,14 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   moments in one scored hour. A short recent window, or a "clipping right now"
   rate, would catch it; the long mean cannot.
 
-- [x] The detector scored a Twitch commercial break 82. Fixed by src/veto.mjs:
-  footage that is a still picture is dropped before the render. Threshold set
-  from 147 measured extracts and every clip under it checked by eye; drops 10
-  of 147, all from channels whose measured precision was 0.14 or 0.00
+- [ ] The detector scored a Twitch commercial break 82, and src/veto.mjs does
+  NOT catch it. Over the 30s window the veto measures, the ad break scores
+  0.00217 and a live League of Legends fight scores 0.00218; no threshold
+  separates them. The veto still drops 9 of 147 (two idle avatars, three
+  menus, a champion select, a sponsor card, a screensaver, and one real
+  static-camera gameplay clip), so it earns its place, but an ad break needs
+  a signal that is actually about ads -- the Twitch wordmark, the fixed
+  countdown layout, or the absence of a facecam -- not generic stillness
 - [ ] Hypothesis, untested: loudness was shown NOT to separate a static picture
   from a moving one (ad breaks have music, menus have game audio). Whether it
   separates a good moment from a dull one is a different question and is

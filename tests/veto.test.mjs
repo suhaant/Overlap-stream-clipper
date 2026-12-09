@@ -48,10 +48,21 @@ test('a still picture is dropped', () => {
   assert.match(v.reason, /still picture/);
 });
 
-test('the measured ad break is dropped and a measured good clip is not', () => {
-  // Real numbers: the kr1stw commercial break, and a ludwig clip.
-  assert.equal(vetoVerdict({ motion: { score: 0.00182, frames: 900 } }).drop, true);
+test('measured junk is dropped and measured footage is not', () => {
+  // Real numbers over the production window: a domingo champion-select screen
+  // and an elajjaz abilities menu, against a ludwig clip.
+  assert.equal(vetoVerdict({ motion: { score: 0.00134, frames: 900 } }).drop, true);
+  assert.equal(vetoVerdict({ motion: { score: 0.00197, frames: 900 } }).drop, true);
   assert.equal(vetoVerdict({ motion: { score: 0.01264, frames: 900 } }).drop, false);
+});
+
+test('the ad break survives, and that is the chosen trade not an oversight', () => {
+  // Over a 30s window the kr1stw commercial break scores 0.00217 and a live
+  // League of Legends fight scores 0.00218. Nothing separates them. Raising
+  // the threshold to catch the ad costs two more real gameplay clips, and
+  // with recall at 0.103 a dropped clip is gone for good.
+  assert.equal(vetoVerdict({ motion: { score: 0.00217, frames: 900 } }).drop, false);
+  assert.equal(vetoVerdict({ motion: { score: 0.00218, frames: 900 } }).drop, false);
 });
 
 test('the threshold is exclusive, so a clip exactly at it survives', () => {
