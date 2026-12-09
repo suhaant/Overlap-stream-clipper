@@ -8,6 +8,9 @@ import { chatHighlights, hookFor } from './src/caption.mjs';
 import { StreamBuffer } from './src/buffer.mjs';
 import { renderClip } from './src/render.mjs';
 import { captionable, cuesFrom, titleFrom, transcribe } from './src/transcribe.mjs';
+import {
+  LoudnessBaseline, loudnessFeatures, measureLevels, pendingSegment,
+} from './src/audio.mjs';
 import { OnlineDetector, toCandidate, calibrationFor } from './src/online.mjs';
 import { loadModel, scorerFor } from './src/score.mjs';
 import { ClipDeduper } from './src/dedupe.mjs';
@@ -183,6 +186,38 @@ for (const ch of channels) {
     continue;
   }
 
+  /**
+   * A rolling sense of how loud this channel ordinarily is.
+   *
+   * Sampled from the ring the buffer is already writing, so this costs CPU and
+   * no bandwidth: about 0.11s per 10s of audio measured, which is why a 4s
+   * timer can keep up with 4s segments on two channels at once.
+   *
+   * `sampling` is a lock, not an optimisation. measureLevels is async and the
+   * timer is not; without it a slow disk would start a second ffmpeg before
+   * the first returned and the two would race to append to the same baseline.
+   */
+  const loudness = new LoudnessBaseline();
+  let sampledAfter = 0;
+  let sampling = false;
+  const audioTicker = setInterval(async () => {
+    if (sampling) return;
+    const seg = pendingSegment(buffer.segments(), sampledAfter);
+    if (!seg) return;
+    sampling = true;
+    sampledAfter = seg.startMs;
+    try {
+      loudness.push(await measureLevels(seg.path));
+    } catch {
+      // A segment with no audio track, or one truncated by a prune that landed
+      // mid-read, is ordinary. The baseline simply misses a sample; saying so
+      // every four seconds would bury the run log.
+    } finally {
+      sampling = false;
+    }
+  }, 4000);
+  process.on('exit', () => clearInterval(audioTicker));
+
   const chat = new TwitchChat(ch).connect();
   chat.on('error', () => {});
 
@@ -265,6 +300,35 @@ for (const ch of channels) {
          * goes on, and the reason rides along on the queue row so a reviewer can
          * see why a clip has no spoken captions instead of guessing.
          */
+        /**
+         * How the moment sounded, against this channel's own normal.
+         *
+         * Recorded on the row whether or not anything acts on it. The chat
+         * model cannot use a feature it was not trained on, and there is no
+         * labelled data joining audio to clip presses yet -- so the first job
+         * of this measurement is to become that data. Nothing here changes
+         * which clips get cut.
+         */
+        let heard = null;
+        try {
+          heard = loudnessFeatures(
+            await measureLevels(ex.path, {
+              startSec: ex.offsetSec, durationSec: spike.durationMs / 1000,
+            }),
+            loudness.db,
+          );
+        } catch (e) {
+          heard = { measured: false, reason: String(e.message).slice(0, 80) };
+        }
+        if (heard.measured) {
+          console.log(`[${ch}]   audio ${heard.rmsDelta >= 0 ? '+' : ''}`
+            + `${heard.rmsDelta.toFixed(1)} dB vs usual, onset ${heard.onset.toFixed(1)} dB`
+            + `, ${Math.round(heard.quietShare * 100)}% dead air`);
+        } else {
+          console.log(`[${ch}]   audio not measured`
+            + `${loudness.ready ? '' : ' (baseline still warming up)'}`);
+        }
+
         let cues = [];
         let spokenTitle = null;
         let spokenWhy = null;
@@ -316,6 +380,10 @@ for (const ch of channels) {
             kind: cls.kind, score: sc, why, hook,
             // What was said, so review and the title do not have to guess.
             title: spokenTitle, spokenCues: cues.length, spokenWhy,
+            // How it sounded. Unused by the detector for now; this is the
+            // training data a later audio-aware model needs.
+            audio: heard.measured ? heard : null,
+            audioWhy: heard.measured ? null : (heard.reason ?? 'baseline not ready'),
             chatLines: lines.slice(0, 4),
             source: USE_MODEL ? 'model' : 'heuristic',
             durationMs: spike.durationMs,
