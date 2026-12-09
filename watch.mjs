@@ -1,6 +1,6 @@
 import { loadEnv } from './src/env.mjs';
 loadEnv();
-import { mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync } from 'node:fs';
 import { TwitchChat } from './src/chat.mjs';
 import { SpikeDetector } from './src/detector.mjs';
 import { classify, score } from './src/classify.mjs';
@@ -11,6 +11,7 @@ import { captionable, cuesFrom, titleFrom, transcribe } from './src/transcribe.m
 import {
   LoudnessBaseline, loudnessFeatures, measureLevels, pendingSegment,
 } from './src/audio.mjs';
+import { measureMotion, vetoVerdict } from './src/veto.mjs';
 import { OnlineDetector, toCandidate, calibrationFor } from './src/online.mjs';
 import { loadModel, scorerFor } from './src/score.mjs';
 import { ClipDeduper } from './src/dedupe.mjs';
@@ -281,6 +282,39 @@ for (const ch of channels) {
         const why = buffer.lastSkip;
         console.log(`[${ch}]   no clip: ${why?.reason ?? 'no buffered video covering that window'}` +
           (why?.haveMs ? ` (${(why.haveMs / 1000).toFixed(1)}s of ${(why.wantMs / 1000).toFixed(0)}s)` : ''));
+        return;
+      }
+
+      /**
+       * A second opinion from the footage, before anything is spent on it.
+       *
+       * The detector cannot see, so it fires on ad breaks, ability menus and
+       * an idle avatar as readily as on a moment. Checking here rather than
+       * after the render saves the encode and the transcription too, and
+       * running once per fire -- about six times an hour -- makes the cost
+       * irrelevant. It fails open: see src/veto.mjs for why, and for why
+       * there is no audio rescue.
+       */
+      let motion = null;
+      try {
+        motion = await measureMotion(ex.path, {
+          startSec: ex.offsetSec, durationSec: spike.durationMs / 1000,
+        });
+      } catch (e) {
+        console.log(`[${ch}]   motion not measured: ${String(e.message).slice(0, 80)}`);
+      }
+      const veto = vetoVerdict({ motion });
+      if (veto.drop) {
+        console.log(`[${ch}]   dropped: ${veto.reason}`);
+        // The raw extract stays on disk, so a decision can be reviewed rather
+        // than taken on trust. Recorded because a veto that is never checked
+        // is a veto nobody can tell is working.
+        try {
+          appendFileSync('data/vetoed.jsonl', `${JSON.stringify({
+            at: Date.now(), channel: ch, id: spike.id, score: sc,
+            raw: ex.path, sceneScore: motion?.score ?? null, reason: veto.reason,
+          })}\n`);
+        } catch { /* losing the record must not lose the run */ }
         return;
       }
 
