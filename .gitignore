@@ -26,3 +26,4 @@ data/model.json
 
 # whisper ggml weights: ~500 MB, fetched by tools/fetch-model.sh
 models/
+data/demand.json
