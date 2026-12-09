@@ -187,3 +187,17 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   `bratishkinoff` averages 0.42 clips/hour over a day and had 16 clipped
   moments in one scored hour. A short recent window, or a "clipping right now"
   rate, would catch it; the long mean cannot.
+
+- [x] The detector scored a Twitch commercial break 82. Fixed by src/veto.mjs:
+  footage that is a still picture is dropped before the render. Threshold set
+  from 147 measured extracts and every clip under it checked by eye; drops 10
+  of 147, all from channels whose measured precision was 0.14 or 0.00
+- [ ] Hypothesis, untested: loudness was shown NOT to separate a static picture
+  from a moving one (ad breaks have music, menus have game audio). Whether it
+  separates a good moment from a dull one is a different question and is
+  unanswered. watch.mjs now records loudnessFeatures on every queue row; once
+  enough rows carry both that and a review verdict, check it before assuming
+  audio belongs in the model
+- [ ] The veto only sees the clip it was handed. A moment that starts static and
+  erupts two seconds later scores low overall and is dropped. Scoring the
+  second half separately would catch it, and costs nothing extra
