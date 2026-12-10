@@ -76,9 +76,51 @@ export function modelFeatures(r) {
     if (r[`t${T}_msgRate`] === undefined) continue;
     Object.assign(f, tailFeatures(r, T));
   }
+  if (r.a30_rmsDelta !== undefined) Object.assign(f, audioFeatures(r));
+  if (r.v30_sceneMean !== undefined) Object.assign(f, videoFeatures(r));
 
   return f;
 }
+
+/**
+ * HOW THE MOMENT SOUNDED.
+ *
+ * Measured by src/audio.mjs and recorded live since 2026-12-09, but never on
+ * a labelled row, so the model has never been able to use it. All four are
+ * already channel-relative: `rmsDelta` and `onset` are differences in dB
+ * against the channel's own ten-minute baseline, and the two shares are
+ * fractions. Nothing here is an absolute level, because a full-scale sine
+ * reads -21 dB and absolute loudness means nothing across streams.
+ */
+export function audioFeatures(r) {
+  return {
+    audio_rmsDelta: r.a30_rmsDelta ?? 0,
+    audio_onset: r.a30_onset ?? 0,
+    audio_loudShare: r.a30_loudShare ?? 0,
+    audio_quietShare: r.a30_quietShare ?? 0,
+  };
+}
+
+/**
+ * HOW MUCH THE PICTURE WAS MOVING.
+ *
+ * Scene score is what src/veto.mjs already computes, read over time instead
+ * of as a yes/no on a finished clip. The level enters because scene score is
+ * bounded in [0,1] and comparable across streams; the delta and ratio enter
+ * because what matters is a change against what this channel normally looks
+ * like, the same argument the chat ratios rest on.
+ */
+export function videoFeatures(r) {
+  return {
+    video_sceneMean: r.v30_sceneMean ?? 0,
+    video_sceneMax: r.v30_sceneMax ?? 0,
+    video_sceneDelta: r.v30_sceneDelta ?? 0,
+    video_sceneRatio: r.v30_sceneRatio ?? 1,
+  };
+}
+
+export const audioFeatureNames = () => Object.keys(audioFeatures({}));
+export const videoFeatureNames = () => Object.keys(videoFeatures({}));
 
 /**
  * Tail scales offered, in seconds.
@@ -169,6 +211,12 @@ export const FEATURE_SETS = {
   rateAndConvergenceTail60: () => [...FEATURE_SETS.rateAndConvergence(), ...tailFeatureNames(60)],
   // Tail alone, to see whether any gain is the tail or just more parameters.
   tailOnly30: () => tailFeatureNames(30),
+  // The shipped set plus a second modality, and each modality alone.
+  rateAndConvergenceAudio: () => [...FEATURE_SETS.rateAndConvergence(), ...audioFeatureNames()],
+  rateAndConvergenceVideo: () => [...FEATURE_SETS.rateAndConvergence(), ...videoFeatureNames()],
+  rateAndConvergenceAV: () => [...FEATURE_SETS.rateAndConvergence(), ...audioFeatureNames(), ...videoFeatureNames()],
+  audioOnly: () => audioFeatureNames(),
+  videoOnly: () => videoFeatureNames(),
 };
 
 /** Fit on these rows; returns a scorer usable by the evaluation harness. */

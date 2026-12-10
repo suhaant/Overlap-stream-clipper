@@ -29,3 +29,7 @@ models/
 data/demand.json
 data/dataset-tail.jsonl
 data/tail-experiment.json
+data/dataset-recent.jsonl
+data/dataset-video.jsonl
+data/dataset-audio.jsonl
+data/modality-*.json
