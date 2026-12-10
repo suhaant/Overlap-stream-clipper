@@ -691,7 +691,18 @@ test('chat overrides a long backoff, so going live is noticed in a minute', asyn
   // Let it miss enough times that the backoff is far longer than this test is
   // willing to wait. Without that the next poll would pick the channel up on
   // its own and prove nothing about the override.
-  await sleep(200);
+  //
+  // Waited for, not slept for. The backoff doubles 20, 40, 80, 160 from the
+  // probes at ~0, 20, 60, 140ms, so a fixed sleep(200) lands with a margin of
+  // exactly 100ms and the `> 100` check failed about one full-suite run in
+  // three on a loaded 4-core box. Polling for the precondition keeps the
+  // assertion as strict and removes the dependence on timer jitter.
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const u = f.cooldown.get('a');
+    if (u !== undefined && u - Date.now() > 100) break;
+    await sleep(5);
+  }
   assert.equal(f.totals().active, 0);
   const until = f.cooldown.get('a');
   assert.ok(until - Date.now() > 100,
