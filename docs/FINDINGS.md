@@ -2015,3 +2015,96 @@ right sign ever turns up. Nothing in the shipped path reads it: `buildRow`
 produces no tail unless asked, and `rateAndConvergence` is unchanged at 15
 features. `settleMs` stays at 8000, which is now a measured choice rather than
 an assumed one.
+
+## The detector got 4.59x faster, and 100x is arithmetically out of reach
+
+Timed before anything changed, on ohnepixel's busiest 20,000 seconds of
+recorded chat — 122,557 messages, 19,385 scorable rows at one-second steps,
+which is the step the dataset builder uses and the rate `watch.mjs` scores at
+live. Median of five runs, first discarded.
+
+| | per row | rows/sec | total |
+| --- | --: | --: | --: |
+| before | 469.5 us | 2,130 | 9,101 ms |
+| after | 102.4 us | 9,769 | 1,984 ms |
+| | **4.59x** | | |
+
+Corroborated on a different workload and a different code path:
+`tools/tail-features.mjs` over all 118,244 rows and 24 channels went from
+64.05s to 14.06s of user time, **4.56x**.
+
+### Nothing changed except the speed
+
+Three separate guards, in increasing order of strength:
+
+- the 437 tests pass, **unmodified**;
+- `tools/bench-detector.mjs` digests every row and every score it produces,
+  and the digest is `9dd814fb859bf1f4` before and after;
+- the rebuilt dataset — 118,244 rows, 72 features each — is **byte-identical**
+  to the one the old code wrote, `e1736fb7…38bf253` both times.
+
+The last one is the one worth trusting. Unit tests check the cases somebody
+thought of; a byte-for-byte match over 118,244 real windows checks the ones
+nobody did.
+
+### What was actually wrong
+
+Normalising and tokenising a message was the whole cost, and none of it
+depends on which window is being measured. A message was being lowercased and
+split once per scale, again inside `isReactionish`, again for the clip-request
+scan — and it sits inside the 30-second window for thirty consecutive rows.
+On the order of two hundred tokenisations of the same string.
+
+Now each message is described once and the result kept on it under a symbol
+key. Then: windows passed as indices rather than copied arrays, distinct
+tokens as an array rather than a Set so no iterator is allocated per message
+per window, `for..in` instead of `Object.entries`, and rounding
+short-circuited on integers, which a third of every row is.
+
+### Why 100x cannot happen
+
+100x means 4.7 us per row. Timing the four parts separately:
+
+| part | per row | reads chat? |
+| --- | --: | --- |
+| the three windows | 74.7 us | yes |
+| row assembly (54 roundings + property writes) | 12.8 us | no |
+| `modelFeatures` (45 derived) | 5.2 us | no |
+| scaling + logistic regression | 5.7 us | no |
+
+**If window computation became instantaneous, a row would still cost 23.7 us.**
+That is a hard ceiling of 19.8x on the original, and it is four times the 100x
+budget. Writing the 54 numbers out costs 12.8 us on its own — nearly three
+times the entire budget — before a single message is read.
+
+So 100x is not a hard optimisation, it is a different output contract. It
+would need the row to stop being a JS object of named, 4-decimal-rounded
+numbers, which means a new dataset format, retraining every model, and giving
+up the benchmark-equals-live guarantee that `src/score.mjs` exists to hold.
+The speed is not worth any of those.
+
+### Why it stopped at 4.59x rather than pushing toward 19.8x
+
+The remaining 74.7 us is hash-set work for the distinct counts —
+`crowdRepetition`, `crowdDiversity`, `topTokenShare` and their message-level
+twins all need "how many distinct X in this window". At 284–386 ns per
+message visit it is already close to what a few Map and Set operations cost.
+
+Removing it means maintaining the windows incrementally, which is a real
+change in kind: stateful instead of pure, correct only while `t` advances
+monotonically, and carrying a running float sum for `selfRepetition` whose
+accumulation order would differ from a fresh sum — which is exactly the
+byte-identity that just proved this change safe. And the payoff is smaller
+than it looks: the 4-second window holds 24 messages and 12 of them change
+each second, so incremental buys 2x there, not 20x.
+
+Measured against what it would be worth: live, the detector scores one row
+per second per channel. 102 us a second is **0.01% of one core**. Nothing is
+waiting on it. The only beneficiary is the offline rebuild, which went from a
+minute to fourteen seconds and is no longer the slow part of anything.
+
+One further exact win was found and deliberately not taken: memoising the
+rounding is provably identical (same input, same output — zero disagreements
+over 1,078,434 values) and saves 3.2 us per row, 3%. It needs a cache that
+grows with the number of distinct values, inside a process meant to run for
+days. Three percent is not worth a growing map.
