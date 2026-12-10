@@ -26,8 +26,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { readRange, recordedSpan } from '../src/chatlog.mjs';
-import { buildRow, SCALES } from '../src/windowrow.mjs';
+import { buildRow, lowerBound, SCALES } from '../src/windowrow.mjs';
 import { modelFeatures } from '../src/model.mjs';
+import { windowFeatures } from '../src/features.mjs';
 import { applyScaler, predict } from '../src/logreg.mjs';
 
 const args = process.argv.slice(2);
@@ -98,6 +99,86 @@ function pass() {
   }
   const ms = performance.now() - t0;
   return { ms, built, digest: h.digest('hex').slice(0, 16) };
+}
+
+/**
+ * Where the time goes, and what is left if the chat reading were free.
+ *
+ * Run with --decompose. The point is the floor: a row is 54 rounded numbers
+ * and a score, and building and scoring that costs what it costs however
+ * cleverly the windows are computed. Anything at or below that line cannot be
+ * optimised away without changing what the detector outputs.
+ */
+if (args.includes('--decompose')) {
+  const scales = SCALES.map(s => s);
+  const time = (label, fn) => {
+    fn();                                   // warm
+    const t0 = performance.now();
+    const out = fn();
+    const ms = performance.now() - t0;
+    console.log(`  ${label.padEnd(44)} ${ms.toFixed(0).padStart(5)} ms   ${(ms * 1000 / starts.length).toFixed(1).padStart(6)} us/row`);
+    return out;
+  };
+
+  console.log('decomposition over the same rows:\n');
+
+  time('windows only (3 scales, no row built)', () => {
+    let sink = 0;
+    for (const t of starts) {
+      for (const scale of scales) {
+        const lo = lowerBound(messages, t - scale);
+        const hi = lowerBound(messages, t);
+        sink += windowFeatures(messages, { windowMs: scale, lo, hi }).messages;
+      }
+    }
+    return sink;
+  });
+
+  // One set of real feature objects, reused, so assembly is timed without
+  // paying for the windows again.
+  const sample = [];
+  for (const t of starts) {
+    const per = [];
+    for (const scale of scales) {
+      const lo = lowerBound(messages, t - scale);
+      const hi = lowerBound(messages, t);
+      per.push(windowFeatures(messages, { windowMs: scale, lo, hi }));
+    }
+    sample.push(per);
+  }
+
+  const rows = [];
+  time('row assembly (54 rounds + property writes)', () => {
+    rows.length = 0;
+    for (const per of sample) {
+      const row = { ch: CHANNEL, t: 0 };
+      for (let i = 0; i < scales.length; i++) {
+        const tag = `w${scales[i] / 1000}`;
+        for (const k in per[i]) row[`${tag}_${k}`] = Number(per[i][k].toFixed(4));
+      }
+      rows.push(row);
+    }
+    return rows.length;
+  });
+
+  time('modelFeatures (45 derived)', () => {
+    let sink = 0;
+    for (const row of rows) sink += modelFeatures(row).chatters_r10;
+    return sink;
+  });
+
+  if (scorer) time('scale + logistic regression', () => {
+    let sink = 0;
+    for (const row of rows) sink += scorer(row);
+    return sink;
+  });
+
+  time('JSON.stringify of each row (bench only)', () => {
+    let n = 0;
+    for (const row of rows) n += JSON.stringify(row).length;
+    return n;
+  });
+  console.log('');
 }
 
 const runs = [];
