@@ -2206,3 +2206,58 @@ Five independent measurements, all saying the same thing. The detector is not
 underfitted, under-trained, or badly modelled. It is reading a weak signal
 nearly as well as that signal can be read. **The remaining 2.2x between the
 oracle and the budget is not in chat, and cannot be got out of chat.**
+
+## Video: scene score at one frame per five seconds is worth exactly nothing
+
+The frame fleet has been writing a 640x360 JPEG every 5 seconds for days, and
+`src/veto.mjs` already computes scene score — how different a frame is from
+the one before it. The veto uses it as a yes/no on a finished clip. Read over
+time it is a feature, and the first one in this repo that is not chat.
+
+`tools/video-features.mjs` scores every frame of every channel-day with one
+ffmpeg pass and gives each row four columns over the same 30 seconds the chat
+features read: the mean and max scene score, the change against the channel's
+own ten-minute baseline, and the ratio to it.
+
+115,076 rows got video, **3,246 of them positive** — more than twice the
+positive count of the entire chat-only benchmark. 15 channels, same folds,
+same row set for every arm.
+
+| arm | features | AP | AUC | precision@6 | recall |
+| --- | --: | --: | --: | --: | --: |
+| chat only (shipped 15) | 15 | 0.0390 | 0.6248 | 0.0481 | 0.3269 |
+| chat + video | 19 | 0.0390 | 0.6183 | 0.0484 | 0.3272 |
+| video only | 4 | 0.0208 | **0.5006** | 0.0380 | 0.2995 |
+
+**Video alone scores AUC 0.5006.** That is a coin. Not weak, not marginal:
+the four features carry no information whatsoever about whether a moment gets
+clipped. Added to chat they move AP by -0.0000 and make AUC significantly
+*worse* (-0.0065, 1 channel up and 9 down).
+
+The distributions say the same thing without a model:
+
+```
+                p10      median     p90
+positives     0.0086     0.0782   0.1777     n = 3,246
+negatives     0.0085     0.0724   0.1910     n = 111,830
+```
+
+Identical to three decimal places at both tails.
+
+### The honest caveat, which is also the next experiment
+
+This measures scene score **at 5-second spacing**, not motion. A 30-second
+window holds 6 frames, each 5 seconds from the last, and at that distance a
+live stream has usually changed completely whether or not anything happened.
+The feature is closer to "how different are two unrelated screenshots" than
+to "is the picture moving".
+
+So the finding is narrow and should be stated narrowly: *the frame fleet's
+output, at its current sampling rate, is not a detection signal*. It was
+built to label training frames, not to measure motion, and it does that job.
+Whether video at 1–5 frames per second carries anything is untested, and it
+is a different and more expensive question — it needs the video itself, not
+a sampled still every five seconds.
+
+What this does settle is that the cheapest possible second modality, the one
+already sitting on disk needing no download, is not the way in.
