@@ -69,8 +69,58 @@ export function modelFeatures(r) {
     f[`${name}_d`] = short - long;
   }
 
+  // Only when the row was built with that tail. A row without one must come
+  // out byte-identical to how it did before tails existed, or every stored
+  // model silently starts scoring a different vector.
+  for (const T of TAIL_SCALES) {
+    if (r[`t${T}_msgRate`] === undefined) continue;
+    Object.assign(f, tailFeatures(r, T));
+  }
+
   return f;
 }
+
+/**
+ * Tail scales offered, in seconds.
+ *
+ * Two, because the question is whether waiting pays at all and then whether
+ * waiting longer pays more. Adding a third costs another full evaluation for
+ * a point on a line we have not established is worth drawing.
+ */
+export const TAIL_SCALES = [30, 60];
+
+/**
+ * What chat did AFTER the instant, in five numbers.
+ *
+ * Deliberately five and not fifty. The dataset has 1,241 positives; the
+ * all-43-features fit already scored worse than the 15-feature one, so adding
+ * thirteen shares at two scales would be the same mistake with a new name.
+ *
+ * The three ratios follow the rule the rest of the file follows -- compare
+ * like with like, and divide by the channel's own baseline rather than
+ * reading a level. `sustain` is the one that carries the idea: tail rate over
+ * PEAK rate, so a burst that collapses the moment it ends scores near zero
+ * and one that keeps going scores near one. A streamer asking a question gets
+ * its answer and chat drops; a real moment has a tail. That is the whole
+ * hypothesis, in one feature.
+ */
+export function tailFeatures(r, T) {
+  const tailMsgRate = r[`t${T}_msgRate`] ?? 0;
+  const tailChatterRate = r[`t${T}_chatterRate`] ?? 0;
+  const tailRepetition = r[`t${T}_crowdRepetition`] ?? 0;
+
+  return {
+    [`messagesTail_r${T}`]: ratio(tailMsgRate, r.w30_msgRate ?? 0),
+    [`chattersTail_r${T}`]: ratio(tailChatterRate, r.w30_chatterRate ?? 0),
+    [`sustainTail_r${T}`]: ratio(tailMsgRate, r.w4_msgRate ?? 0),
+    [`crowdRepetitionTail_${T}`]: tailRepetition,
+    [`crowdRepetitionTail_d${T}`]: tailRepetition - (r.w4_crowdRepetition ?? 0),
+  };
+}
+
+/** The tail feature names for one scale, without needing a row to ask. */
+export const tailFeatureNames = (T) =>
+  Object.keys(tailFeatures({ [`t${T}_msgRate`]: 0 }, T));
 
 export const MODEL_FEATURES = Object.keys(modelFeatures({}));
 
@@ -113,6 +163,12 @@ export const FEATURE_SETS = {
   rateAndConvergence: () => MODEL_FEATURES.filter(n =>
     RATE_FEATURES.some(r => n.startsWith(`${r}_`)) ||
     /^(crowdRepetition|crowdDiversity|topTokenShare)_/.test(n)),
+  // The shipped set plus what chat did for the next 30s / 60s. Scoring one of
+  // these means the detector has to wait that long before it fires.
+  rateAndConvergenceTail30: () => [...FEATURE_SETS.rateAndConvergence(), ...tailFeatureNames(30)],
+  rateAndConvergenceTail60: () => [...FEATURE_SETS.rateAndConvergence(), ...tailFeatureNames(60)],
+  // Tail alone, to see whether any gain is the tail or just more parameters.
+  tailOnly30: () => tailFeatureNames(30),
 };
 
 /** Fit on these rows; returns a scorer usable by the evaluation harness. */

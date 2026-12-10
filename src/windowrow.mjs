@@ -39,16 +39,33 @@ export function lowerBound(messages, cutoff) {
 }
 
 /**
- * Build the feature row for the instant `t` from messages at or before it.
+ * Tail scales, in ms: how long after `t` a caller may agree to wait.
+ *
+ * Empty by default, and that default is the thing to keep: a row with no
+ * tails is causal, and the whole benchmark rests on that.
+ */
+export const TAILS = [30000, 60000];
+
+/**
+ * Build the feature row for the instant `t`.
  *
  * Returns null when the shortest window is too thin to mean anything, which
  * the caller should treat as "no opinion" rather than as a zero score: a
  * silent chat is not evidence against a moment, it is absence of evidence.
  *
- * Causal by construction -- the slice ends at `t` and nothing after it is
- * read -- which is the property the whole benchmark rests on.
+ * **Causal unless you ask for tails.** With `tails` empty -- the default --
+ * every slice ends at `t` and nothing after it is read. Passing a tail reads
+ * chat from AFTER the instant being scored, which is legitimate only for a
+ * detector that actually waits that long before deciding. `watch.mjs` waits
+ * `settleMs` and no longer, so a model fitted with a 30s tail is honest only
+ * if settleMs is raised to match. Mismatching the two trains on information
+ * production does not have, which is the silent failure this file exists to
+ * prevent.
+ *
+ * The tail window is half-open on the left, `(t, t+T]`, so the instant itself
+ * is never counted twice.
  */
-export function buildRow(messages, t, { ch = null, scales = SCALES, minMessages = MIN_MESSAGES } = {}) {
+export function buildRow(messages, t, { ch = null, scales = SCALES, tails = [], minMessages = MIN_MESSAGES } = {}) {
   const row = ch === null ? { t } : { ch, t };
   let enough = false;
 
@@ -62,5 +79,30 @@ export function buildRow(messages, t, { ch = null, scales = SCALES, minMessages 
     for (const [k, v] of Object.entries(f)) row[`${tag}_${k}`] = round(v);
   }
 
+  Object.assign(row, tailColumns(messages, t, tails));
+
   return enough ? row : null;
+}
+
+/**
+ * The `t<T>_*` columns for one instant: chat over `(t, t+T]`.
+ *
+ * Separate and exported so a row already on disk can be given a tail without
+ * rebuilding its backward windows, and without a second copy of this slice
+ * arithmetic existing to drift from this one.
+ */
+export function tailColumns(messages, t, tails = []) {
+  const cols = {};
+  for (const tail of tails) {
+    // lowerBound gives the first index with t >= cutoff, so starting at
+    // `t + 1` excludes a message landing exactly on the instant, which the
+    // backward windows already own.
+    const lo = lowerBound(messages, t + 1);
+    const hi = lowerBound(messages, t + tail + 1);
+    const w = messages.slice(lo, hi);
+    const f = windowFeatures(w, { windowMs: tail });
+    const tag = `t${tail / 1000}`;
+    for (const [k, v] of Object.entries(f)) cols[`${tag}_${k}`] = round(v);
+  }
+  return cols;
 }
