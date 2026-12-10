@@ -2108,3 +2108,101 @@ rounding is provably identical (same input, same output — zero disagreements
 over 1,078,434 values) and saves 3.2 us per row, 3%. It needs a cache that
 grows with the number of distinct values, inside a process meant to run for
 days. Three percent is not worth a growing map.
+
+## How much better can the detector get? 1.3x by modelling, and that is measured
+
+"100x better" is arithmetically impossible and it is worth saying why before
+anything else: precision is a fraction. The detector sits at 0.141, so 100x
+would be 14.1, and the most that could ever be claimed is **7.10x** — the
+distance to a precision of 1.000, by a scorer that is never wrong.
+
+That is the loose bound. Two tighter ones are measurable, and both were
+measured, at two operating points, with `tools/headroom.mjs`.
+
+**BUDGET** — a scorer that already knows every answer, allowed the same number
+of fires. It takes the real moments first; once they run out, every remaining
+fire is necessarily wrong. Nothing about features or models beats this.
+
+**ORACLE** — the shipped 15 features, fitted on the very channel they are then
+scored on, no holdout at all. Pure cheating, and therefore an upper bound on
+what these features can express about this target.
+
+At 6 fires/hour, 20 channels, leave-one-channel-out for the honest arm:
+
+| bound | precision | recall |
+| --- | --- | --- |
+| honest (what the product gets) | 0.141 [0.10, 0.19] | 0.432 [0.30, 0.55] |
+| oracle (fitted on its own channel) | 0.182 [0.13, 0.25] | 0.530 [0.39, 0.67] |
+| budget (perfect scorer, same fires) | 0.410 [0.28, 0.56] | 0.998 [0.99, 1.00] |
+
+At 2 fires/hour, where precision is easier and recall is harder:
+
+| bound | precision | recall |
+| --- | --- | --- |
+| honest | 0.180 [0.12, 0.24] | 0.189 [0.12, 0.27] |
+| oracle | 0.251 [0.18, 0.32] | 0.260 [0.16, 0.36] |
+| budget | 0.711 [0.57, 0.85] | 0.787 [0.66, 0.90] |
+
+### The number that matters is 1.3x
+
+Letting the model cheat completely — fit it on the channel it is about to be
+scored on — buys **1.29x precision at 6 fires/hour and 1.40x at 2**. The
+multiplier barely moves across operating points, which is what makes it worth
+trusting.
+
+That is the whole of what better modelling can reach. Not better transfer,
+not more folds, not a different model class: *total* cheating. Everything
+beyond it is unreachable with these inputs, and the gap is large — the oracle
+reaches 44% of the budget ceiling at 6 fires/hour and 35% at 2.
+
+So the ceiling decomposes cleanly:
+
+```
+  1.00x   today
+  1.3x    perfect fitting of chat volume and agreement   <- modelling
+  2.9x    a scorer that cannot be wrong                  <- needs new signal
+  7.1x    precision 1.000, unreachable at this fire rate <- arithmetic only
+```
+
+### The 1.3x is ranking, not calibration, and that says what to build
+
+`evaluate` scores by precision@K where K is `perHour x hours`: it takes the
+top K peaks of each channel and nothing else. There is no threshold in it.
+The per-channel threshold is therefore already optimal by construction in
+every row of those tables, which means the oracle's advantage is **not**
+calibration — the live detector's self-calibration already has that part.
+
+What the oracle has is per-channel *weights*. The ranking inside a channel is
+better when the weights were fitted on that channel. That is a buildable
+thing rather than a curiosity: the clip button provides a per-channel label
+stream for free, so a channel the system has watched for a while could carry
+its own fitted weights instead of the pooled ones. On this evidence that is
+worth about 1.3x, and it is the only modelling work left that is worth
+anything at all.
+
+### 65% of the target is one person saving a link
+
+719 of 1,104 clustered press events are a single press. The benchmark's
+`MIN_PRESSES` already exists for this and defaults to 0, so two thirds of
+what the detector is scored against — and trained on — is a lone viewer
+bookmarking a URL, often with a view count in single figures.
+
+That is not a detector problem and no model fixes it. It does mean the
+measured numbers above understate what the thing is worth for the actual
+product question, and that raising the bar is a change to the target rather
+than an improvement to the detector. Worth doing, worth not confusing with
+one.
+
+### Why this closes the modelling direction
+
+Taken with what was already measured: ten times the training data is worth
++0.0008 AP, a gradient-boosted tree is *worse* than the linear model, 31
+features of temporal context are worth +0.0019 AP, and the best single
+feature in the whole vector separates positives from negatives at AUC 0.664.
+Now: perfect per-channel fitting is worth 1.3x, and a perfect scorer is worth
+2.9x.
+
+Five independent measurements, all saying the same thing. The detector is not
+underfitted, under-trained, or badly modelled. It is reading a weak signal
+nearly as well as that signal can be read. **The remaining 2.2x between the
+oracle and the budget is not in chat, and cannot be got out of chat.**
