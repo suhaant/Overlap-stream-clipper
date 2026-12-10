@@ -1,4 +1,5 @@
-import { tokens, normalize, isReactionish, isScreaming, isEmojiOnly, KINDS } from './lexicon.mjs';
+import { normalize, isScreaming, isEmojiOnly, KINDS,
+         REACTION_TOKENS, REACTION_PHRASES } from './lexicon.mjs';
 
 /**
  * WINDOW FEATURES
@@ -68,7 +69,81 @@ function selfRepetition(tk) {
   if (tk.length < 2) return 0;
   const counts = new Map();
   for (const w of tk) counts.set(w, (counts.get(w) ?? 0) + 1);
-  return Math.max(...counts.values()) / tk.length;
+  // A loop rather than Math.max(...counts.values()): spreading a Map of a
+  // few thousand distinct tokens allocates an array and, past the argument
+  // limit, throws. Same answer, no allocation.
+  let top = 0;
+  for (const c of counts.values()) if (c > top) top = c;
+  return top / tk.length;
+}
+
+/**
+ * EVERYTHING ABOUT ONE MESSAGE THAT DOES NOT DEPEND ON THE WINDOW.
+ *
+ * Normalising and tokenising a message is the single most expensive thing
+ * this file does, and the row builder asked for it again and again: three
+ * window scales per row, and a message sits inside the 30s window for thirty
+ * consecutive rows. Counting the separate calls to `normalize` inside
+ * `tokens`, `isReactionish` and the clip-request scan, a single chat message
+ * was being lowercased and split on the order of two hundred times.
+ *
+ * None of that work depends on which window is being measured, so it is done
+ * once per message and kept, on the message under a symbol key. A symbol so
+ * nothing new shows up in `JSON.stringify`, `Object.keys` or a spread, which
+ * a plain field would break; a property rather than a WeakMap because the
+ * lookup happens on every message of every window of every row -- millions
+ * of times in a dataset build -- and a WeakMap get measured about twenty
+ * times the cost of a property load.
+ *
+ * The cached values must stay in step with the uncached helpers in
+ * src/lexicon.mjs -- `reaction` here has to mean exactly what `isReactionish`
+ * means, including its order of checks. tests/features.test.mjs scores real
+ * windows through the public function and would catch a drift, and
+ * tools/bench-detector.mjs digests every row it builds for the same reason.
+ *
+ * Assumes a message's text does not change after it is first seen, which is
+ * true of chat: a message is a record of something that was said.
+ */
+const MEMO = Symbol('described');
+
+function describe(m) {
+  const cached = m[MEMO];
+  if (cached !== undefined) return cached;
+
+  const text = m.text;
+  const norm = normalize(text);
+  const tk = norm.split(/\s+/).filter(Boolean);
+  const distinct = new Set(tk);
+
+  // isReactionish, inlined so the two normalize/tokens calls it would make
+  // are the ones already done above. Same order of checks: a phrase hit wins
+  // before the empty-token case is considered.
+  let reaction = REACTION_PHRASES.some(p => norm.includes(p));
+  if (!reaction && tk.length) {
+    let hits = 0;
+    for (const w of tk) if (REACTION_TOKENS.has(w)) hits++;
+    reaction = hits / tk.length >= 0.5;
+  }
+
+  const d = {
+    cmd: isCommand(text),
+    who: m.user ?? m.login ?? '?',
+    norm,
+    normSpace: norm.replace(/\s+/g, ' '),
+    tk,
+    distinct,
+    selfRep: selfRepetition(tk),
+    reaction,
+    emote: (m.emoteCount ?? 0) > 0 || isEmojiOnly(text),
+    screaming: isScreaming(text),
+    at: text.includes('@'),
+    question: text.includes('?') && tk.length > 4,
+    clipAsk: CLIP_REQUEST.some(p => norm.includes(p)),
+    short: tk.length <= 4,
+    long: tk.length > 8,
+  };
+  m[MEMO] = d;
+  return d;
 }
 
 /**
@@ -78,29 +153,41 @@ function selfRepetition(tk) {
  * or one-message window still has a duration and the rates must not divide by
  * a span of zero.
  */
-export function windowFeatures(messages, { windowMs = 4000 } = {}) {
-  const all = messages.filter(m => m && typeof m.text === 'string' && m.text.trim());
+export function windowFeatures(messages, { windowMs = 4000, lo = 0, hi = messages.length } = {}) {
   const seconds = Math.max(windowMs / 1000, 0.001);
+
   // Commands are measured, then set aside. Everything below describes the room
   // talking to itself, not the room talking to a bot.
-  const msgs = all.filter(m => !isCommand(m.text));
-  const commandShare = all.length ? 1 - msgs.length / all.length : 0;
+  //
+  // `lo`/`hi` so the row builder can hand over a slice of its message array
+  // without copying one per window per row; the default is the whole array,
+  // which is what every other caller passes.
+  const msgs = [];
+  let allCount = 0;
+  for (let i = lo; i < hi; i++) {
+    const m = messages[i];
+    if (!m || typeof m.text !== 'string' || !m.text.trim()) continue;
+    allCount++;
+    if (!describe(m).cmd) msgs.push(m);
+  }
+  const commandShare = allCount ? 1 - msgs.length / allCount : 0;
 
-  const empty = {
-    messages: 0, chatters: 0, msgRate: 0, chatterRate: 0,
-    crowdRepetition: 0, crowdDiversity: 0, topTokenShare: 0,
-    msgRepetition: 0, msgLowDiversity: 0, selfRepetition: 0,
-    brevity: 0, reactionWords: 0, emoteDensity: 0, screaming: 0,
-    conversational: 0, clipRequest: 0, meanLength: 0, commandShare: 0,
-  };
-  if (!msgs.length) return { ...empty, commandShare };
+  if (!msgs.length) {
+    return {
+      messages: 0, chatters: 0, msgRate: 0, chatterRate: 0,
+      crowdRepetition: 0, crowdDiversity: 0, topTokenShare: 0,
+      msgRepetition: 0, msgLowDiversity: 0, selfRepetition: 0,
+      brevity: 0, reactionWords: 0, emoteDensity: 0, screaming: 0,
+      conversational: 0, clipRequest: 0, meanLength: 0, commandShare,
+    };
+  }
 
   // ONE REPRESENTATIVE PER CHATTER. First message, not a sampled or modal one:
   // first is causal, deterministic, and cannot be influenced by what someone
   // types later in the window.
   const firstByChatter = new Map();
   for (const m of msgs) {
-    const who = m.user ?? m.login ?? '?';
+    const who = describe(m).who;
     if (!firstByChatter.has(who)) firstByChatter.set(who, m);
   }
   const reps = [...firstByChatter.values()];
@@ -113,8 +200,8 @@ export function windowFeatures(messages, { windowMs = 4000 } = {}) {
   let repTokenTotal = 0;
 
   for (const m of reps) {
-    const distinct = new Set(tokens(m.text));
-    repTexts.add(normalize(m.text).replace(/\s+/g, ' '));
+    const { distinct, normSpace } = describe(m);
+    repTexts.add(normSpace);
     // DISTINCT tokens per chatter, not every token. Counting every token lets
     // one person writing "GOLD GOLD GOLD" contribute five to the denominator
     // and one to the vocabulary, which is the same contamination this whole
@@ -130,9 +217,9 @@ export function windowFeatures(messages, { windowMs = 4000 } = {}) {
   const crowdDiversity = repTokenTotal ? 1 - Math.min(repVocab.size / repTokenTotal, 1) : 0;
   // The cleanest statement of "86 people typed heist": the share of distinct
   // chatters who used the single most common token. Immune to message volume.
-  const topTokenShare = chatters
-    ? Math.max(0, ...tokenChatters.values()) / chatters
-    : 0;
+  let topToken = 0;
+  for (const c of tokenChatters.values()) if (c > topToken) topToken = c;
+  const topTokenShare = chatters ? topToken / chatters : 0;
 
   // --- the old, message-level versions, kept for comparison ---
   const msgTexts = new Set();
@@ -143,26 +230,26 @@ export function windowFeatures(messages, { windowMs = 4000 } = {}) {
   let lengthTotal = 0, selfRepTotal = 0;
 
   for (const m of msgs) {
-    const tk = tokens(m.text);
-    const lower = normalize(m.text);
-    msgTexts.add(lower.replace(/\s+/g, ' '));
+    const d = describe(m);
+    const tk = d.tk;
+    msgTexts.add(d.normSpace);
     msgTokenTotal += tk.length;
-    for (const w of tk) msgVocab.add(w);
+    for (const w of d.distinct) msgVocab.add(w);
 
     lengthTotal += tk.length;
-    selfRepTotal += selfRepetition(tk);
+    selfRepTotal += d.selfRep;
 
-    if (tk.length <= 4) shortMsgs++;
-    if (tk.length > 8) longMsgs++;
-    if (isReactionish(m.text)) reactionMsgs++;
-    if ((m.emoteCount ?? 0) > 0 || isEmojiOnly(m.text)) emoteMsgs++;
-    if (isScreaming(m.text)) screams++;
-    if (m.text.includes('@')) mentions++;
-    if (m.text.includes('?') && tk.length > 4) realQuestions++;
+    if (d.short) shortMsgs++;
+    if (d.long) longMsgs++;
+    if (d.reaction) reactionMsgs++;
+    if (d.emote) emoteMsgs++;
+    if (d.screaming) screams++;
+    if (d.at) mentions++;
+    if (d.question) realQuestions++;
     // Kept apart from every other signal on purpose: if the model turns out to
     // lean on this, it is detecting chat telling itself to clip rather than
     // detecting a moment. See docs/SCOPE.md.
-    if (CLIP_REQUEST.some(p => lower.includes(p))) clipAsks++;
+    if (d.clipAsk) clipAsks++;
   }
 
   const n = msgs.length;

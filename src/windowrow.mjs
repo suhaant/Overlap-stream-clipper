@@ -19,8 +19,16 @@ export const SCALES = [4000, 10000, 30000];
 /** The shortest window is the one that has to carry a reaction. */
 export const MIN_MESSAGES = 5;
 
-/** Rounded on write so the dataset is diffable and the live path matches it. */
-const round = (v) => Number(v.toFixed(4));
+/**
+ * Rounded on write so the dataset is diffable and the live path matches it.
+ *
+ * `toFixed` is slow -- about 250ns, and this runs 54 times per row -- but it
+ * is the rounding the stored datasets and every trained model were written
+ * with, so it stays. The integer short-circuit is exact rather than close:
+ * `Number((5).toFixed(4))` is 5, and counts like `messages` and `chatters`
+ * are a third of every row.
+ */
+const round = (v) => (Number.isInteger(v) ? v : Number(v.toFixed(4)));
 
 /**
  * First index with t >= cutoff, over messages sorted by t.
@@ -72,11 +80,15 @@ export function buildRow(messages, t, { ch = null, scales = SCALES, tails = [], 
   for (const scale of scales) {
     const lo = lowerBound(messages, t - scale);
     const hi = lowerBound(messages, t);
-    const w = messages.slice(lo, hi);
-    if (scale === scales[0] && w.length >= minMessages) enough = true;
-    const f = windowFeatures(w, { windowMs: scale });
+    // Indices, not a slice: copying the window allocated a fresh array per
+    // scale per row, which at three scales and a row a second is three
+    // throwaway arrays a second per channel and far more than that offline.
+    if (scale === scales[0] && hi - lo >= minMessages) enough = true;
+    const f = windowFeatures(messages, { windowMs: scale, lo, hi });
     const tag = `w${scale / 1000}`;
-    for (const [k, v] of Object.entries(f)) row[`${tag}_${k}`] = round(v);
+    // `for..in` rather than Object.entries: the latter allocates an array of
+    // eighteen two-element arrays per scale per row, all of it garbage.
+    for (const k in f) row[`${tag}_${k}`] = round(f[k]);
   }
 
   Object.assign(row, tailColumns(messages, t, tails));
@@ -99,10 +111,9 @@ export function tailColumns(messages, t, tails = []) {
     // backward windows already own.
     const lo = lowerBound(messages, t + 1);
     const hi = lowerBound(messages, t + tail + 1);
-    const w = messages.slice(lo, hi);
-    const f = windowFeatures(w, { windowMs: tail });
+    const f = windowFeatures(messages, { windowMs: tail, lo, hi });
     const tag = `t${tail / 1000}`;
-    for (const [k, v] of Object.entries(f)) cols[`${tag}_${k}`] = round(v);
+    for (const k in f) cols[`${tag}_${k}`] = round(f[k]);
   }
   return cols;
 }
