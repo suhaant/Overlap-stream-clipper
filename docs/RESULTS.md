@@ -454,9 +454,60 @@ target of 16/hour, `nickmercs` 4 against 5/hour. Self-calibration engaged at
 20 minutes as designed and was stable — `sasavot` solved to 0.6655 from 683
 of its own scores and to the same 0.6655 from 1018.
 
-**No precision or recall here.** Twitch clip labels lag an hour or more, so
-scoring this run with `check-fires` now would undercount. The numbers below
-are about the new stages, not about whether the detector was right.
+### Scored: 1 hit out of 13 fires
+
+| channel     | fires | hits | precision | real moments | recall | recall ceiling from budget |
+| ----------- | ----: | ---: | --------: | -----------: | -----: | -------------------------: |
+| `sasavot`   |     9 |    0 |     0.000 |           15 |  0.000 |                       0.80 |
+| `nickmercs` |     4 |    1 |     0.250 |            4 |  0.250 |                       0.94 |
+| both        |    13 |    1 | **0.077** |           19 |  0.053 |                          — |
+
+All 13 fires were scored, the 5 vetoed and the 2 that lost their footage
+included. That is the right treatment: a fire on a moment nobody clipped was
+a wrong detection whether or not a clip came out of it, so the recorder
+blackout costs clips but does not corrupt this measurement.
+
+One hit in thirteen is not by itself a contradiction of the 0.342 [0.21,0.50]
+precision measured over 9 earlier runs — the interval on 1/13 runs from
+roughly 0.00 to 0.36 and overlaps it. The part that does not sit comfortably
+inside the old number is `sasavot`: under p=0.342, going 0 for 9 has about a
+2% chance. And its recall ceiling from the fire budget was **0.80**, so
+nothing was gated out. Fifteen moments were there to be found, four fifths of
+them affordable, and the scorer found none.
+
+### Why: on this channel the chat spike is the chat answering a question
+
+Seven of `sasavot`'s nine fires are a crowd saying the same short word at
+once:
+
+```
+[02:37]  Да x30          (yes)
+[20:37]  нет x44         (no)
+[24:08]  го x19          (go)
+[29:02]  ... x34
+[35:14]  Да x5           (yes)
+[37:56]  Ку x4           (hi)
+[41:11]  НАРЕКА x11
+```
+
+That is a streamer asking the chat something and the chat answering. It is
+a near-perfect match for what the model rewards most — `chatters_r10` +1.377
+and `crowdRepetition_w30` +0.602, agreement across many distinct people — and
+it is not a moment anyone wants to watch. The copypasta penalty
+(`topTokenShare_w4` −0.718) does not catch it either, because the answers are
+genuinely typed by different people rather than pasted.
+
+`nickmercs`, by contrast, fired on `hell yea` / `W key city`, `shotty` /
+`dropped shotty`, and `nickmercsW nickmercsGG` — commentary on the game, and
+the one that hit.
+
+Chat volume on `sasavot` is ten times `nickmercs` (11,790 messages against
+1,192 in the same 45 minutes), which is why demand ranking picked it, and
+also why its call-and-response drowns the signal the model was trained to
+find.
+
+This is the sharpest evidence yet that the limit is the **signal, not the
+budget** — the diagnosis that calls for features rather than a dial.
 
 ### The veto did far more than its calibration predicted
 

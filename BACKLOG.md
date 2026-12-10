@@ -212,9 +212,25 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   per-stream fault, and it was not token expiry -- the manifests were 13
   minutes old. Recovery worked, but 3.4 minutes is far longer than the 1s/2s
   backoff implies for a first attempt, so yt-dlp was probably failing to
-  resolve throughout. Nothing in the exported run file records that a fire
-  lost its footage, so a later check-fires scores these as misses when they
-  were never given a chance
+  resolve throughout. (It does not corrupt scoring: check-fires scored both
+  fires, and a fire on a moment nobody clipped is a wrong detection whether or
+  not footage existed. The cost is clips, not measurement.)
+- [ ] A live run is scored once and can never be re-scored. watch.mjs exports
+  only the fires, so the 11,790 messages it scored on sasavot are gone the
+  moment the process exits. That makes the budget-versus-signal question
+  unanswerable per run: for the 15 moments it missed there is no way to ask
+  whether they scored 0.70 or 0.20. Writing the per-tick scores, or just the
+  chat, alongside the export would make every run re-scoreable at any
+  threshold afterwards
+
+- [ ] On sasavot the model fires on the chat answering a question -- Da x30,
+  net x44, go x19 -- which is exactly what chatters_r10 (+1.377) and
+  crowdRepetition_w30 (+0.602) reward and is never worth clipping. The
+  copypasta penalty misses it because different people really are typing it.
+  Distinguishing "many people answering" from "many people reacting" is the
+  feature this needs; 0 of 9 fires hit on the highest-demand channel the
+  ranking can pick
+
 - [ ] Demand ranking and English-only captions now work against each other.
   sasavot is the top-ranked channel at 8.29 clips/hour and is Russian, so all
   three of its clips this run got zero spoken cues and fell back to the
