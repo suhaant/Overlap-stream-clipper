@@ -218,6 +218,18 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   signal is visible at ingest here (the recorder sees the manifest), since
   not recording an ad is strictly better than trying to recognise one
 
+- [ ] URGENT, and it expires daily. Chat, frames and fetchable VOD audio
+  overlap for exactly one window -- 2026-12-04 to 12-10 -- and that window is
+  being deleted from both ends. The frame fleet prunes at retainDays 7
+  (src/frames.mjs:405), so 12-04's 86,116-frame day goes on 12-11; Twitch
+  drops VODs at 14 days, and 2 of the 25 newest labelled VODs are already
+  gone. There are ~120 hours of frames there, about the size of the entire
+  chat-only benchmark, on channels whose chat is also recorded. Harvest clips
+  for that span and build a chat+frames+audio dataset NOW; every day of delay
+  removes a day of it permanently. The current labelled set (to 2026-11-25)
+  can never have audio or video features -- its frames were pruned long ago
+  and its VODs are at the retention line
+
 - [ ] A live run is scored once and can never be re-scored. watch.mjs exports
   only the fires, so the 11,790 messages it scored on sasavot are gone the
   moment the process exits. That makes the budget-versus-signal question
