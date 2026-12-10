@@ -1929,3 +1929,89 @@ It also closes off a product idea worth closing off. Ranking the review queue
 by predicted press count would be better than ranking it by fire probability
 only if the prediction were any good. It is not, so the queue should stay
 ordered by the classifier's score.
+
+## Waiting longer buys nothing, and "the moment has a tail" is backwards
+
+The detector fires 8 seconds after a peak and never looks again, so every
+feature it has describes chat *before* the moment. Every chat method in the
+literature peak-picks over a finished video and gets hindsight for free; this
+repo gave that up to be online. Overlap's own pipeline is chunked at 3–60
+minutes, so there was room to wait 30 or 60 seconds and still be an order of
+magnitude faster than the thing to beat.
+
+The hypothesis was specific and it felt safe: a streamer asks a question, chat
+answers, and the burst dies the instant the answer lands — while a real moment
+keeps going. `sustainTail` was built to measure exactly that, as the tail
+message rate over the peak message rate.
+
+Same rows, same folds, same model, leave-one-channel-out over 20 channels at
+6 fires/hour. Rows with no recorded chat behind the tail (122 of 118,244) were
+dropped from every arm including the baseline, so the comparison is on one row
+set.
+
+| arm | features | precision | recall | wRecall |
+| --- | --: | --- | --- | --: |
+| baseline (shipped 15) | 15 | 0.132 [0.09, 0.18] | 0.419 [0.29, 0.54] | 0.414 |
+| + 30s tail | 20 | 0.136 [0.09, 0.19] | 0.430 [0.30, 0.56] | 0.431 |
+| + 60s tail | 20 | 0.131 [0.09, 0.18] | 0.418 [0.29, 0.54] | 0.414 |
+| tail only | 5 | 0.150 [0.10, 0.20] | 0.449 [0.33, 0.57] | 0.473 |
+
+Paired by channel, which is the comparison with any power in it:
+
+```
++ 30s tail   precision  +0.004 [-0.003, 0.011]   3 up / 1 down of 20
++ 30s tail   recall     +0.012 [-0.003, 0.030]   3 up / 1 down of 20
++ 60s tail   precision  -0.001 [-0.007, 0.006]   1 up / 3 down of 20
+tail only    precision  +0.018 [-0.013, 0.049]   7 up / 4 down of 20
+```
+
+Not one interval clears zero. **Waiting is worth nothing measurable**, and
+waiting twice as long is slightly worse than waiting at all.
+
+### The hypothesis was not just unhelpful, it was the wrong sign
+
+Separation of each feature on its own, positives against negatives, 1,235
+against 109,580:
+
+| feature | AUC |
+| --- | --: |
+| `chatters_r10` (before the peak) | 0.664 |
+| `messages_r10` (before the peak) | 0.648 |
+| `chattersTail_r30` | 0.570 |
+| `messagesTail_r30` | 0.566 |
+| `crowdRepetitionTail_30` | 0.527 |
+| **`sustainTail_r30`** | **0.461** |
+| **`sustainTail_r60`** | **0.430** |
+
+`sustainTail` is *below* 0.5, and further below at 60 seconds. Median sustain
+after a clipped moment is 0.739; after a window nobody clipped it is 0.783.
+Chat sustains **less** after a real moment, not more.
+
+In hindsight that is obvious and it should have been predicted. A real moment
+is a spike, and a spike decays by definition. What sustains is an ordinary
+busy conversation — which is exactly the thing the detector most needs to
+reject. "Does chat keep going" selects for conversation, not for moments.
+
+### What the tail does carry is what the head already said
+
+The two tail features that do point the right way, elevation in messages and
+chatters, are weaker versions of their pre-peak twins: 0.566 and 0.570 against
+0.648 and 0.664. And adding them to the shipped set moves nothing (+0.004),
+while five tail features *alone* nearly match fifteen pre-peak ones. Both
+facts say the same thing: chat before and chat after a burst are two views of
+one event, and the model has already extracted what is in it.
+
+**The useful number here is 0.664.** That is the best single feature in the
+whole vector. Nothing available in chat text separates these classes well, and
+after this experiment that is not a suspicion about the model, it is a
+measurement of the data. Features that re-read chat are rearranging the same
+weak signal; the only moves left with real headroom bring in information chat
+does not contain — what was said, and what the stream sounded and looked like.
+
+The code stays (`tailColumns`, `tailFeatures`, `tools/tail-features.mjs`,
+`tools/tail-experiment.mjs`) because the negative result is worth being able
+to re-run, and because the tail machinery is reusable if a feature with the
+right sign ever turns up. Nothing in the shipped path reads it: `buildRow`
+produces no tail unless asked, and `rateAndConvergence` is unchanged at 15
+features. `settleMs` stays at 8000, which is now a measured choice rather than
+an assumed one.

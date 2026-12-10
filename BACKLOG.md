@@ -229,6 +229,12 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   chat, alongside the export would make every run re-scoreable at any
   threshold afterwards
 
+- [x] Does waiting buy anything? Measured: no. 30s and 60s tails added to the
+  shipped feature set move precision by +0.004 and -0.001, neither clearing
+  zero, and sustainTail has AUC 0.461 -- chat sustains LESS after a real
+  moment, because a spike decays and a conversation does not. settleMs stays
+  at 8000. See docs/FINDINGS.md
+
 - [ ] On sasavot the model fires on the chat answering a question -- Da x30,
   net x44, go x19 -- which is exactly what chatters_r10 (+1.377) and
   crowdRepetition_w30 (+0.602) reward and is never worth clipping. The
