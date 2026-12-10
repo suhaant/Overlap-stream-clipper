@@ -475,6 +475,28 @@ inside the old number is `sasavot`: under p=0.342, going 0 for 9 has about a
 nothing was gated out. Fifteen moments were there to be found, four fifths of
 them affordable, and the scorer found none.
 
+### What the two new stages did, and did not, contribute
+
+Neither stage can add a detection. Audio is measured and recorded but feeds
+no decision, and the veto only subtracts after a fire. So the 0.077 above is
+the chat detector's number, unchanged by either.
+
+The veto did improve what came out. Mapping the five drops onto the scored
+fires: all five were misses, and the single hit was not among them.
+
+| stage                       | fires/clips | hits | precision |
+| --------------------------- | ----------: | ---: | --------: |
+| raw fires                   |          13 |    1 |     0.077 |
+| clips actually produced     |           6 |    1 | **0.167** |
+
+Five wrong detections removed, nought right ones. On a single hit and five
+drops all from one channel that is an encouraging direction and not a
+measured rate -- but it is the first evidence that looking at the picture
+pays for itself.
+
+Audio contributed nothing to either number, by design: there is no labelled
+audio-to-clip data to train on yet, so this run exists to create it.
+
 ### Why: on this channel the chat spike is the chat answering a question
 
 Seven of `sasavot`'s nine fires are a crowd saying the same short word at
