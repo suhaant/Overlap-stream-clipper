@@ -113,7 +113,14 @@ function describe(m) {
   const text = m.text;
   const norm = normalize(text);
   const tk = norm.split(/\s+/).filter(Boolean);
-  const distinct = new Set(tk);
+  // An array of the distinct tokens rather than a Set of them. Every window
+  // that contains this message walks these, and `for..of` over a Set
+  // allocates an iterator each time -- a few hundred of them per row, all
+  // immediately garbage. An indexed loop over an array allocates nothing.
+  // Insertion order is preserved, which is what a Set would have given.
+  const distinct = [];
+  const seen = new Set();
+  for (const w of tk) if (!seen.has(w)) { seen.add(w); distinct.push(w); }
 
   // isReactionish, inlined so the two normalize/tokens calls it would make
   // are the ones already done above. Same order of checks: a phrase hit wins
@@ -190,8 +197,7 @@ export function windowFeatures(messages, { windowMs = 4000, lo = 0, hi = message
     const who = describe(m).who;
     if (!firstByChatter.has(who)) firstByChatter.set(who, m);
   }
-  const reps = [...firstByChatter.values()];
-  const chatters = reps.length;
+  const chatters = firstByChatter.size;
 
   // --- crowd-level agreement, computed over representatives only ---
   const repTexts = new Set();
@@ -199,15 +205,16 @@ export function windowFeatures(messages, { windowMs = 4000, lo = 0, hi = message
   const tokenChatters = new Map();   // token -> how many DISTINCT chatters used it
   let repTokenTotal = 0;
 
-  for (const m of reps) {
+  for (const m of firstByChatter.values()) {
     const { distinct, normSpace } = describe(m);
     repTexts.add(normSpace);
     // DISTINCT tokens per chatter, not every token. Counting every token lets
     // one person writing "GOLD GOLD GOLD" contribute five to the denominator
     // and one to the vocabulary, which is the same contamination this whole
     // function exists to remove -- just moved from repetition into diversity.
-    repTokenTotal += distinct.size;
-    for (const w of distinct) {
+    repTokenTotal += distinct.length;
+    for (let j = 0; j < distinct.length; j++) {
+      const w = distinct[j];
       repVocab.add(w);
       tokenChatters.set(w, (tokenChatters.get(w) ?? 0) + 1);
     }
@@ -234,7 +241,8 @@ export function windowFeatures(messages, { windowMs = 4000, lo = 0, hi = message
     const tk = d.tk;
     msgTexts.add(d.normSpace);
     msgTokenTotal += tk.length;
-    for (const w of d.distinct) msgVocab.add(w);
+    const dd = d.distinct;
+    for (let j = 0; j < dd.length; j++) msgVocab.add(dd[j]);
 
     lengthTotal += tk.length;
     selfRepTotal += d.selfRep;
