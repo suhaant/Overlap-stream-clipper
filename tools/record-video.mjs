@@ -149,7 +149,10 @@ function heartbeat() {
     : `, nothing for ${Math.round((Date.now() - t.newestFrameAt) / 60_000)}m`;
   console.log(
     `[${new Date().toISOString()}] ${t.active}/${MAX} sampling, ` +
-    `${t.frames.toLocaleString()} frames in the last 2 days, ` +
+    // Summed over the channels sampling NOW (FrameFleet.totals), so it falls
+    // when a channel stops. "frames in the last 2 days" read like a total on
+    // disk and was not one.
+    `${t.frames.toLocaleString()} frames from active channels, ` +
     `${freeGb().toFixed(0)} GB free` +
     (t.stalls ? `, ${t.stalls} stalls` : '') +
     (t.restarts ? `, ${t.restarts} restarts` : '') +

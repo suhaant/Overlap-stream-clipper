@@ -88,10 +88,7 @@ well overall but fires on every copypasta is not shippable.
 **Observed rates, 25 channels, GTA 6, 25 Nov:** 38 messages/second in
 aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
 
-- [ ] The capture heartbeat's "frames in the last 2 days" sums only the
-      currently active samplers, so the number falls when a channel stops --
-      it reads like a total on disk and is not one. Either rename it to
-      "frames from the channels sampling now" or sum the day directories.
+- [x] The capture heartbeat now reads "frames from active channels" instead of "frames in the last 2 days", which implied a disk total and was not one (tools/record-video.mjs). Summing the day directories for a true total is still undone
 - [ ] Frame directories are named in local time (`f_103101.jpg` for 15:31Z)
       and the chat recorder's files in UTC. Both are internally consistent and
       `chatLiveness` uses the recorder's clock deliberately, but anything that
