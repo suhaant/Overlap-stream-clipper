@@ -3,7 +3,10 @@
 **A clip-detection node for [Overlap](https://www.overlap.ai) that uses live audience reaction instead of content analysis.**
 
 Built against Overlap's node model: `Twitch Live → Chat Spike → Reframe → Style Video → Post to Social`.
-The last three nodes already exist. This is the first two.
+
+**Overlap now ships a chat-burst clipper of its own** (`Clip chat reactions`, Twitch sources, rolling
+out per organization). The gap this repo was written into has closed; what is left is a narrower and
+harder claim. See [Overlap shipped it](#overlap-shipped-it-2026-12-09) below.
 
 ## Where this is going
 
@@ -69,6 +72,48 @@ exactly right — the words *are* the moment. For gameplay it is structurally wr
 Overlap's own GTA 6 guide suggests the prompt *"reactions and chases only; skip story cutscenes"* —
 straining to describe in English what chat hands you for free. On a 44,000-viewer stream, forty-four
 thousand people are already labelling the footage in real time, for nothing.
+
+### Overlap shipped it (2026-12-09)
+
+Their livestream docs now describe a chat-reaction clipper on Twitch sources, and its design matches
+this repo's first version closely enough to be worth reading side by side:
+
+| | Overlap `Clip chat reactions` | here |
+| --- | --- | --- |
+| trigger | burst of chat vs the channel's own usual pace | same idea, as `_r` ratio features |
+| gate | ≥ 8 distinct chatters within ~10s | `chatters_r10`, the heaviest weight at +1.377 |
+| bots | bot messages and `!commands` ignored | `commandShare` feature |
+| warm-up | nothing clipped for the first 2 minutes | self-calibration at 20 minutes |
+| budget | at most 8 chat clips/hour | 6.3/hour measured, 5–16 targeted |
+| sensitivity | three positions: biggest / balanced / smaller too | a learned threshold |
+| offset | clip starts "a little before the burst" | reaction-lag offset |
+
+Three things that did not close.
+
+**Theirs is a heuristic; this is a trained model.** Distinct chatters over a rolling baseline with a
+three-position dial is, near enough, `detector.mjs` before the rewrite — the hand-tuned prior this
+repo explicitly moved past. No learned weights are described, no label source, and no precision or
+recall number is published anywhere. This repo has 15 features fitted on 110,917 rows and 1,241
+clip-button positives.
+
+That cuts both ways, and the honest version has to be said out loud: **a measured 0.077 does not beat
+an unmeasured heuristic.** It is not even evidence of losing. The only defensible claim today is that
+one of the two knows its own number.
+
+**Chat is supplementary for them, primary here.** Their chat clips are explicitly "in addition to the
+ones your workflows find in each chunk" — a recall booster bolted onto LLM content analysis, not the
+trigger. Which is a reasonable read of chat's ceiling, and the same conclusion this repo reached by
+measuring it.
+
+**The latency gap narrowed but did not vanish.** Their pipeline is chunked: 3 minutes to an hour per
+chunk, 5 minutes by default, plus a 90-second tail buffer before a chunk is processed. Clips arrive
+roughly 1.5 to 6.5 minutes after the moment. Firing happens here about 8 seconds after the peak. The
+claim is no longer "VOD versus live" — it is minutes versus seconds.
+
+**One thing they solved that is still open here.** Twitch ad breaks are never recorded: a break
+leaves a gap, and one over ~10 seconds ends the episode outright. That is the structural answer to
+the ad-break false positive `src/veto.mjs` cannot catch by looking at pixels. Not ingesting the ad
+beats trying to recognise it.
 
 **Why this is a margin problem, not a feature request.** Overlap bills $0.50–$2.50 CPM on *delivered
 views* and explicitly absorbs the downside: "nothing charged for reach that did not land." Every clip

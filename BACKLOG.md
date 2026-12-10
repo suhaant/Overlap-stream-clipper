@@ -215,6 +215,12 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   resolve throughout. (It does not corrupt scoring: check-fires scored both
   fires, and a fire on a moment nobody clipped is a wrong detection whether or
   not footage existed. The cost is clips, not measurement.)
+- [ ] Overlap does not record Twitch ad breaks at all -- a break leaves a gap
+  and one over ~10s ends the episode. That is the structural fix for the ad
+  break the veto cannot catch from pixels. Worth checking whether the same
+  signal is visible at ingest here (the recorder sees the manifest), since
+  not recording an ad is strictly better than trying to recognise one
+
 - [ ] A live run is scored once and can never be re-scored. watch.mjs exports
   only the fires, so the 11,790 messages it scored on sasavot are gone the
   moment the process exits. That makes the budget-versus-signal question
