@@ -2262,72 +2262,108 @@ a sampled still every five seconds.
 What this does settle is that the cheapest possible second modality, the one
 already sitting on disk needing no download, is not the way in.
 
-## Audio: pointing the right way on every measure, and proven by none of them
+## Audio: a coin, once the channels are deep enough to tell
 
 The first labelled rows in this project's history that carry something other
-than chat. Six Audio_Only VODs downloaded while they still existed, measured
+than chat. 18 Audio_Only VODs downloaded while they still existed, measured
 with `src/audio.mjs` — the same code `watch.mjs` runs live — one ffmpeg pass
 per VOD, 30 seconds before each instant against a ten-minute baseline, which
 is what the chat features read too.
 
-90,287 rows given audio, **2,634 of them positive**, across 4 channels.
+172,610 rows given audio, **4,983 of them positive**: 44% of every labelled
+moment in the dataset now carries sound.
 
 | arm | features | AP | AUC | precision@6 | recall |
 | --- | --: | --: | --: | --: | --: |
-| chat only (shipped 15) | 15 | 0.0124 | 0.5542 | 0.0936 | 0.3037 |
-| chat + audio | 19 | 0.0127 | 0.5710 | **0.1084** | **0.3310** |
-| audio only | 4 | 0.0136 | 0.5420 | 0.0785 | 0.2632 |
+| chat only (shipped 15) | 15 | 0.0185 | 0.6151 | 0.0796 | 0.4092 |
+| chat + audio | 19 | 0.0169 | 0.6062 | 0.0766 | 0.2891 |
+| audio only | 4 | 0.0108 | **0.5020** | 0.0502 | 0.1705 |
 
-Paired by channel, every difference points the same way and none of them
-clears zero:
+**Audio alone scores AUC 0.5020.** Video alone scored 0.5006. Both of the
+cheap modalities, measured on enough data to tell, are coins.
+
+Paired by channel, every difference is now negative:
 
 ```
-chat + audio   AP         +0.0004 [-0.0006, 0.0014]   2 up / 2 down of 4
-chat + audio   AUC        +0.0168 [-0.0085, 0.0422]   3 up / 1 down of 4
-chat + audio   precision  +0.0147 [ 0.0000, 0.0300]   2 up / 0 down of 4
-chat + audio   recall     +0.0273 [ 0.0000, 0.0577]   2 up / 0 down of 4
+chat + audio   AP         -0.0016 [-0.0046, 0.0003]
+chat + audio   AUC        -0.0090 [-0.0202, 0.0014]
+chat + audio   precision  -0.0031 [-0.0207, 0.0103]
+chat + audio   recall     -0.1201 [-0.3467, 0.0263]
 ```
 
-Precision@6 moving 0.0936 to 0.1084 is a 15.8% relative lift and the largest
-any change has produced in this repo. With four channels it is also not a
-measurement. Two lower bounds read exactly 0.0000 because two of the four
-channels did not move at all, which is what a bootstrap over four points
-does.
+### The number that moved, and why it was never real
 
-**Four audio features match fifteen chat ones on AP** — 0.0136 against 0.0124
-— while being worse on precision@6 and recall. So they are not redundant with
-chat and not a substitute for it either.
+This result was measured three times, at three channel counts, and the
+precision@6 difference went:
 
-### Per channel, and a hypothesis that died
+| channels | positive windows | precision@6 change |
+| --: | --: | --: |
+| 4 | 920 | +0.0147 |
+| 8 | 1,076 | +0.0196 |
+| 11 | 1,439 | **-0.0031** |
 
-| channel | events | chat P@6 | + audio | chat recall | + audio |
-| --- | --: | --: | --: | --: | --: |
-| ohnepixel | 93 | 0.1519 | 0.1709 | 0.2581 | 0.2903 |
-| frametamer666 | 13 | 0.0800 | 0.1200 | 0.1538 | 0.2308 |
-| bratishkinoff | 22 | 0.0714 | 0.0714 | 0.1364 | 0.1364 |
-| sasavot | 66 | 0.0712 | 0.0712 | 0.6667 | 0.6667 |
+Adding channels made the apparent gain *bigger* before it vanished. That is
+the signature of a measurement artefact, and the per-channel table shows
+exactly where it lived:
 
-The guess going in was that audio would help most where chat fails, and
-sasavot — the react channel that went 0 for 9 live on chat alone — was the
-obvious test. **It did not move at all.** frametamer666's +50% is one extra
-hit out of thirteen events. The only channel with enough events to mean
-anything is ohnepixel, at +12.5% relative on 93 events, and that is one
-channel.
+| channel | events | chat P@6 | + audio |
+| --- | --: | --: | --: |
+| sasavot | 102 | 0.0756 | 0.0769 |
+| ohnepixel | 93 | 0.1392 | 0.1456 |
+| bratishkinoff | 64 | 0.0625 | 0.0625 |
+| elajjaz | 17 | 0.1875 | 0.2083 |
+| frametamer666 | 13 | 0.1200 | 0.1200 |
+| rumathra | 10 | 0.0968 | 0.1290 |
+| thetremba | 7 | 0.0000 | 0.0000 |
+| kr1stw | 6 | 0.1000 | 0.1000 |
+| mobilmobil | 2 | 0.0000 | 0.0000 |
+| nickmercs | 2 | 0.0175 | 0.0000 |
+| cohhcarnage | 1 | 0.0769 | 0.0000 |
 
-On that channel alone, measured earlier, `audio_loudShare` separated
-positives from negatives at AUC 0.5651 against `chatters_r10`'s 0.5470 — the
-first thing in this repo to beat the heaviest chat feature at anything. Also
-one channel.
+**On the only three channels deep enough to measure, audio is worth +0.0013,
++0.0064 and exactly 0.0000.** Everything that looked like a gain at four and
+eight channels was one or two extra hits on channels holding ten events,
+where a single press moves precision@6 by a tenth.
 
-### What this is next to the video result
+An earlier single-channel read had `audio_loudShare` separating positives at
+AUC 0.5651 against `chatters_r10`'s 0.5470 — the first thing in this repo to
+beat the heaviest chat feature at anything. That was sasavot alone, and it
+did not survive either.
 
-Video had 15 channels and 3,246 positives and scored **AUC 0.5006** alone,
-with positive and negative distributions matching to three decimals. That is
-a settled no.
+### The methodological lesson, which is worth more than the result
 
-Audio has 4 channels and 920 positive windows and moves everything in the
-right direction without establishing any of it. That is not a result, it is a
-reason to get more channels — and the only thing standing between here and
-an answer is VOD downloads, which expire at 14 days. 8,008 labelled positives
-currently sit inside fetchable VODs; six of them were taken. Roughly ten
-channels would give the comparison enough power to settle it either way.
+**Precision@K on a channel with fewer than ~25 events is not a measurement.**
+Averaging more such channels does not fix it; it manufactures an effect, and
+a paired bootstrap over 8 points cannot tell the difference. The instinct to
+answer "is this real?" by adding channels was wrong, and it cost two full
+download-and-measure cycles to find out.
+
+What worked was deepening: more hours on the channels that already had
+events. sasavot went 66 -> 102 events and bratishkinoff 22 -> 64, and the
+effect died where it was finally observable.
+
+Any future modality test should report per-channel event counts next to the
+aggregate, and weight or exclude channels under 25 events rather than letting
+them vote equally.
+
+### Where this leaves the detector
+
+Chat is the only signal this project has, and `docs/FINDINGS.md` already
+records that it is read nearly as well as it can be read: 10x the data is
+worth +0.0008 AP, a tree is worse than the linear model, 31 context features
+are worth +0.0019, a 30-second hindsight tail is worth nothing, and perfect
+per-channel fitting is worth 1.3x.
+
+Two modalities are now measured and both are coins. That closes the cheap
+options. What is left is genuinely more expensive and should be costed before
+it is started:
+
+- **Video at 1-5 fps instead of one still per 5 seconds.** The frames on disk
+  were built to label training data, not to measure motion, and at 5-second
+  spacing scene score is noise. This needs the video itself.
+- **What is being said, not how loud it is.** Transcription of the streamer
+  over the labelled window. The VOD audio for 4,983 positives is already
+  downloaded, so this is the cheapest untested idea left.
+- **Audio features that are not loudness.** `src/audio.mjs` measures level,
+  onset and dead air. Pitch, laughter and speech rate are different
+  questions, and none of them was tested here.
