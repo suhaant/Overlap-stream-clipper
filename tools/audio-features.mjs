@@ -25,7 +25,8 @@
  * untouched, without audio columns, exactly as the tail features are: a row
  * with no measurement must not look like a row measured as silent.
  */
-import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, createReadStream, createWriteStream, readdirSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 import { measureLevels, loudnessFeatures, SILENCE_DB, AUDIO } from '../src/audio.mjs';
 
@@ -60,13 +61,7 @@ const chByVod = channelByVideo();
 const files = readdirSync(AUDIO_DIR).filter(f => /^\d+\.(mp4|m4a|aac|mp3)$/.test(f));
 if (!files.length) { console.error(`no finished audio in ${AUDIO_DIR}`); process.exit(1); }
 
-const rows = readFileSync(IN, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
-const byChannel = new Map();
-for (const r of rows) {
-  if (!byChannel.has(r.ch)) byChannel.set(r.ch, []);
-  byChannel.get(r.ch).push(r);
-}
-console.log(`${rows.length.toLocaleString()} rows, ${files.length} VOD audio files\n`);
+console.log(`${files.length} VOD audio file(s)\n`);
 
 const median = (xs) => {
   if (!xs.length) return null;
@@ -75,54 +70,69 @@ const median = (xs) => {
   return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2;
 };
 
-let covered = 0;
+// Measure every VOD first, then stream the dataset past them. The dataset is
+// longer than a single JavaScript string can hold, so it is never read whole.
+const measured = [];
 for (const f of files) {
   const id = f.split('.')[0];
   const vod = vodById.get(id);
   const ch = chByVod.get(id);
   if (!vod || !ch) { console.log(`${id}: no VOD metadata or channel, skipped`); continue; }
   const startMs = Date.parse(vod.createdAt ?? vod.created_at);
-  const mine = (byChannel.get(ch) ?? []).filter(r => r.t >= startMs && r.t <= startMs + vod.durationSec * 1000);
-  if (!mine.length) { console.log(`${ch} ${id}: no rows inside this broadcast, skipped`); continue; }
 
-  process.stdout.write(`${ch} ${id}: measuring ${(vod.durationSec / 3600).toFixed(1)}h for ${mine.length.toLocaleString()} rows ... `);
+  process.stdout.write(`${ch} ${id}: measuring ${(vod.durationSec / 3600).toFixed(1)}h ... `);
   const t0 = Date.now();
   const levels = await measureLevels(join(AUDIO_DIR, f), {});
   console.log(`${levels.length.toLocaleString()} readings in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
-  if (!levels.length) continue;
+  if (levels.length) measured.push({ ch, startMs, endMs: startMs + vod.durationSec * 1000, levels });
+}
+if (!measured.length) { console.error('nothing measurable'); process.exit(1); }
 
-  // Readings are evenly spaced, so an instant maps straight to an index
-  // rather than needing a search per row.
-  const perSec = 1 / AUDIO.chunkSec;
-  const at = (sec) => Math.min(levels.length - 1, Math.max(0, Math.round(sec * perSec)));
+const perSec = 1 / AUDIO.chunkSec;
 
-  for (const r of mine) {
+let covered = 0, total = 0, pos = 0, posCovered = 0;
+const out = createWriteStream(OUT);
+const write = (s2) => new Promise(r => out.write(s2) ? r() : out.once('drain', r));
+const rl = createInterface({ input: createReadStream(IN), crlfDelay: Infinity });
+for await (const line of rl) {
+  if (!line.trim()) continue;
+  const r = JSON.parse(line);
+  total++;
+  if (r.label === 1) pos++;
+
+  const m = measured.find(x => x.ch === r.ch && r.t >= x.startMs && r.t <= x.endMs);
+  if (m) {
+    const { levels, startMs } = m;
+    // Readings are evenly spaced, so an instant maps straight to an index
+    // rather than needing a search per row.
+    const at = (sec) => Math.min(levels.length - 1, Math.max(0, Math.round(sec * perSec)));
     const sec = (r.t - startMs) / 1000;
     const hi = at(sec);
     const lo = at(sec - WINDOW_SEC);
-    if (hi - lo < 4) continue;
-
-    const base = levels.slice(at(sec - BASELINE_SEC), hi);
-    // Voiced readings only where there are enough of them, matching
-    // LoudnessBaseline: a stream that was silent for most of the baseline
-    // would otherwise set an absurdly low bar for "loud".
-    const voiced = base.filter(l => l.db > SILENCE_DB).map(l => l.db);
-    const baselineDb = median(voiced.length >= 10 ? voiced : base.map(l => l.db));
-    if (!Number.isFinite(baselineDb)) continue;
-
-    const f2 = loudnessFeatures(levels.slice(lo, hi), baselineDb);
-    if (!f2.measured) continue;
-    r.a30_rmsDelta = Number(f2.rmsDelta.toFixed(4));
-    r.a30_onset = Number(f2.onset.toFixed(4));
-    r.a30_loudShare = Number(f2.loudShare.toFixed(4));
-    r.a30_quietShare = Number(f2.quietShare.toFixed(4));
-    covered++;
+    if (hi - lo >= 4) {
+      const base = levels.slice(at(sec - BASELINE_SEC), hi);
+      // Voiced readings only where there are enough of them, matching
+      // LoudnessBaseline: a stream silent for most of the baseline would
+      // otherwise set an absurdly low bar for "loud".
+      const voiced = base.filter(l => l.db > SILENCE_DB).map(l => l.db);
+      const baselineDb = median(voiced.length >= 10 ? voiced : base.map(l => l.db));
+      if (Number.isFinite(baselineDb)) {
+        const f2 = loudnessFeatures(levels.slice(lo, hi), baselineDb);
+        if (f2.measured) {
+          r.a30_rmsDelta = Number(f2.rmsDelta.toFixed(4));
+          r.a30_onset = Number(f2.onset.toFixed(4));
+          r.a30_loudShare = Number(f2.loudShare.toFixed(4));
+          r.a30_quietShare = Number(f2.quietShare.toFixed(4));
+          covered++;
+          if (r.label === 1) posCovered++;
+        }
+      }
+    }
   }
+  await write(`${JSON.stringify(r)}\n`);
 }
+out.end();
 
-writeFileSync(OUT, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
-const pos = rows.filter(r => r.label === 1);
-const posCovered = pos.filter(r => r.a30_rmsDelta !== undefined).length;
-console.log(`\n${covered.toLocaleString()} rows given audio of ${rows.length.toLocaleString()}`);
-console.log(`${posCovered.toLocaleString()} of ${pos.length.toLocaleString()} positives covered`);
+console.log(`\n${covered.toLocaleString()} rows given audio of ${total.toLocaleString()}`);
+console.log(`${posCovered.toLocaleString()} of ${pos.toLocaleString()} positives covered`);
 console.log(`-> ${OUT}`);
