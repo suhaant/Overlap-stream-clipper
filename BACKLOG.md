@@ -264,3 +264,20 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   that sample. Not a fault -- but it means the drop rate is channel-shaped,
   and a channel that is mostly paused video would have most of its fires
   removed. Worth watching before the threshold is trusted everywhere
+
+## Report per-channel event counts in every modality test
+
+`tools/modality-experiment.mjs` prints the aggregate and a paired bootstrap,
+and both were misleading for two full cycles because channels holding 1-13
+events voted equally with channels holding 102. Print the per-channel event
+count next to each arm's precision, and either weight by events or drop
+channels under 25, so the next test cannot repeat it. See the audio section
+of docs/FINDINGS.md.
+
+## Transcribe the streamer over labelled windows
+
+The cheapest untested idea left, and the only one whose data is already
+local. VOD audio for 4,983 positives sits in the scratchpad; loudness turned
+out to be a coin, but what is being said is a different question from how
+loud it is. Whisper over the 30 seconds before each labelled instant, then
+the same three arms on the same folds.
