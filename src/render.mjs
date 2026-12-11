@@ -1,9 +1,10 @@
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import { canBurnAss, canBurnText, escapeFilterPath, ffmpegBin, pickFont } from './ffmpeg.mjs';
 import { captionFilters } from './caption.mjs';
 import { cuesToAss } from './transcribe.mjs';
+import { probeVideo, unusableReason } from './probe.mjs';
 
 const ffprobeBin = () => ffmpegBin().replace(/ffmpeg$/, 'ffprobe');
 
@@ -53,7 +54,7 @@ export function renderClip({
   videoOffsetY = LAYOUT.videoOffsetY,
   cropAnchorX = LAYOUT.cropAnchorX,
   blurSigma = LAYOUT.blurSigma,
-  fps, crf = 20, tmpDir,
+  fps, crf = 20, tmpDir, probe = probeVideo,
 }) {
   mkdirSync(dirname(out), { recursive: true });
 
@@ -137,10 +138,20 @@ export function renderClip({
     let err = '';
     ff.stderr.on('data', (d) => { err += d; });
     ff.on('error', reject);
-    ff.on('close', (code) => code === 0
-      ? resolve({ out, width, height, durationSec, captioned, spoken, warnings,
-                  layout: { scaledW, scaledH, overlayX, overlayY, videoTop, videoBottom } })
-      : reject(new Error(`ffmpeg exited ${code}: ${err.slice(0, 700)}`)));
+    ff.on('close', async (code) => {
+      if (code !== 0) return reject(new Error(`ffmpeg exited ${code}: ${err.slice(0, 700)}`));
+      // Exit 0 is not proof of a picture: two clips on 2026-11-29 were AAC-only
+      // and 0.1s long and nothing noticed until posting. Fail here, where the
+      // cause (and the raw source) still exists, and do not leave the husk for
+      // the queue to pick up. An inconclusive probe (no ffprobe) passes.
+      const bad = unusableReason(await probe(out));
+      if (bad) {
+        try { unlinkSync(out); } catch { /* already gone */ }
+        return reject(new Error(`render produced an unusable clip (${bad}): ${out}`));
+      }
+      resolve({ out, width, height, durationSec, captioned, spoken, warnings,
+                layout: { scaledW, scaledH, overlayX, overlayY, videoTop, videoBottom } });
+    });
   });
 }
 

@@ -129,6 +129,7 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   posted. Starting it is a decision about machine load beside the recorders,
   not a missing feature.
 
+- [x] (render side) `renderClip` now probes its own output and rejects + deletes a clip with no video stream or under 1s (src/probe.mjs, tests/render-verify.test.mjs), so the failure surfaces in watch.mjs's log at render time with the raw source still on disk. The ORIGINAL cause of the 2026-11-29 audio-only renders is still unexplained; it will now be caught, not understood.
 - **Two clips rendered with no video stream.** `ohnepixel-1795968962469` and
   `ohnepixel-1795969025828`, both from 2026-11-29, are 2,510 bytes of AAC and
   0.106s, with no video stream at all. The posting stage now refuses them
