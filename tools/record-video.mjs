@@ -28,6 +28,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { statfsSync } from 'node:fs';
 import { loadEnv } from '../src/env.mjs';
+import { demandFromCacheAnyAge } from '../src/demand.mjs';
 import { FRAMES, FrameFleet, chatLiveness } from '../src/frames.mjs';
 
 loadEnv();
@@ -88,9 +89,16 @@ console.log(
  */
 const isLive = chatLiveness(CHAT_DIR);
 
+// Where the clip button actually gets pressed, from the cache `live-channels`
+// keeps. Read-only: a missing or unreadable file just means list order.
+let priority = new Map();
+try {
+  priority = demandFromCacheAnyAge(JSON.parse(readFileSync(flag('demand-cache', 'data/demand.json'), 'utf8')));
+} catch { /* no cache yet */ }
+
 const fleet = new FrameFleet(logins, {
   dir: DIR, maxConcurrent: MAX, everySec: EVERY, height: HEIGHT, retainDays: RETAIN,
-  isLive,
+  isLive, priority,
 });
 
 fleet.onChannelStart = ({ channel }) => console.log(`[${channel}] sampling`);

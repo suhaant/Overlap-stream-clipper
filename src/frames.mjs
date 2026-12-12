@@ -587,14 +587,15 @@ export function chatLiveness(chatDir, {
  * small enough to leave the machine idle-ish.
  *
  * Channels are asked in order of who has waited longest, with channels.json
- * order breaking ties. Ranking slots by historical press count would be better
- * and is in the backlog.
+ * order breaking ties. `priority` (channel -> clips/hour) replaces list order as
+ * the tie-break, so the slots go where people actually press clip.
  */
 export class FrameFleet {
   constructor(channels, {
     maxConcurrent = 8, pollMs = 300_000, staggerMs = 3_000,
     offlineBackoffMax = 3_600_000, contestedCooldownMs = 60_000,
     maxContests = 3,
+    priority = new Map(),
     isLive = () => null,
     dir = 'data/frames', now = () => Date.now(), ...samplerOpts
   } = {}) {
@@ -606,6 +607,7 @@ export class FrameFleet {
     this.contestedCooldownMs = contestedCooldownMs;
     this.maxContests = maxContests;
     this.isLive = isLive;
+    this.priority = priority;
     this.dir = dir;
     this.now = now;
     this.samplerOpts = samplerOpts;
@@ -740,10 +742,22 @@ export class FrameFleet {
     // gets a slot when slots are scarce, only who wins a tie. Probing and
     // holding a slot are different resources and only one of them is scarce:
     // in practice two to four of eight slots are filled, so fairness in asking
-    // is worth more than priority in granting. Ranking slots by historical
-    // press count is still the backlog item it was.
-    eligible.sort((a, b) =>
-      (this.probedAt.get(a) ?? -Infinity) - (this.probedAt.get(b) ?? -Infinity));
+    // is worth more than priority in granting.
+    //
+    // Demand therefore breaks ties only, and that is deliberate rather than
+    // timid: a strict demand order would let the top channels win every poll
+    // and bring back the starvation above. Ties are exactly the first poll
+    // (nothing probed yet, so -Infinity for all), which is the poll that picks
+    // which `maxConcurrent` of the list hold slots for hours; an active
+    // channel keeps its slot until it ends. Unmeasured channels rank 0, and
+    // list order still settles equal demand because sort is stable.
+    const asked = (c) => this.probedAt.get(c) ?? -Infinity;
+    const want = (c) => this.priority.get(c) ?? 0;
+    eligible.sort((a, b) => {
+      // -Infinity - -Infinity is NaN, which sort treats as equal by accident
+      if (asked(a) !== asked(b)) return asked(a) < asked(b) ? -1 : 1;
+      return want(b) - want(a);
+    });
 
     for (const channel of eligible) {
       if (this.active.size + started.length >= this.maxConcurrent) break;

@@ -174,3 +174,12 @@ test('measuring asks for the window it reports on', async () => {
   assert.equal(seen.startedAt, new Date(NOW - 24 * 3600_000).toISOString());
   assert.equal(seen.endedAt, new Date(NOW).toISOString());
 });
+
+test('demandFromCacheAnyAge keeps stale entries and skips malformed ones', async () => {
+  const { demandFromCacheAnyAge } = await import('../src/demand.mjs');
+  const m = demandFromCacheAnyAge({
+    old: { clipsPerHour: 3, at: 1 }, bad: { clipsPerHour: 'x', at: 1 }, nil: null,
+  });
+  assert.deepEqual([...m], [['old', 3]]);
+  assert.equal(demandFromCacheAnyAge(undefined).size, 0);
+});

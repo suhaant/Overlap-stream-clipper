@@ -94,6 +94,24 @@ export function demandFromCache(cache = {}, { now = Date.now(), ttl = DEMAND_TTL
 }
 
 /**
+ * Every cached measurement, fresh or not, as channel -> clips/hour.
+ *
+ * `demandFromCache` drops entries past the TTL, which is right for choosing a
+ * channel to watch now. Frame capture is the opposite case: it only wants
+ * a stable ordering for which channels get slots that last hours, and a
+ * two-day-old clip rate orders channels almost as well as a fresh one while
+ * an empty map would silently fall back to list order. The capture tool also
+ * makes no network calls, so it cannot refresh the cache itself.
+ */
+export function demandFromCacheAnyAge(cache = {}) {
+  const m = new Map();
+  for (const [ch, hit] of Object.entries(cache ?? {})) {
+    if (hit && Number.isFinite(hit.clipsPerHour)) m.set(ch, hit.clipsPerHour);
+  }
+  return m;
+}
+
+/**
  * Measure the channels that need it, and fold the result into the cache.
  *
  * One channel failing must not lose the others: a bad id, a deleted channel or

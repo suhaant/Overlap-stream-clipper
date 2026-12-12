@@ -914,3 +914,32 @@ test('framesFor spans local midnight and keeps other channels out', () => {
 test('framesFor on a channel with no frames is empty, not an error', () => {
   assert.deepEqual(framesFor('nobody', Date.now(), { dir: '/nonexistent' }), []);
 });
+
+test('on the first poll demand picks which channels hold the slots, not list order', async () => {
+  const { fn } = fakeSpawner();
+  const f = new FrameFleet(['a', 'b', 'c', 'd'], {
+    dir: tmp(), maxConcurrent: 2, staggerMs: 1, spawnFn: fn, resolve: () => 'm',
+    priority: new Map([['c', 9], ['d', 4], ['a', 0]]),   // b unmeasured
+  });
+  const started = f.poll();
+  assert.deepEqual(started, ['c', 'd']);
+  f.stop();
+});
+
+test('demand never beats fairness: a channel asked longer ago goes first', () => {
+  const f = new FrameFleet(['a', 'b'], {
+    dir: tmp(), maxConcurrent: 1, staggerMs: 1, resolve: () => 'm',
+    priority: new Map([['a', 50]]),
+  });
+  f.probedAt.set('a', 1000);        // the popular channel was just asked
+  f.probedAt.set('b', 10);
+  const started = f.poll();
+  assert.deepEqual(started, ['b'], 'otherwise the top channels starve the tail again');
+  f.stop();
+});
+
+test('with no priority the order is channels.json order, as before', () => {
+  const f = new FrameFleet(['x', 'y', 'z'], { dir: tmp(), maxConcurrent: 2, staggerMs: 1, resolve: () => 'm' });
+  assert.deepEqual(f.poll(), ['x', 'y']);
+  f.stop();
+});
