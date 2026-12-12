@@ -281,3 +281,20 @@ local. VOD audio for 4,983 positives sits in the scratchpad; loudness turned
 out to be a coin, but what is being said is a different question from how
 loud it is. Whisper over the 30 seconds before each labelled instant, then
 the same three arms on the same folds.
+
+## Give the detector memory over the window sequence
+
+The clearest instruction in docs/LITERATURE.md. A sports-audio study got
++8.2 mAP (33.55 to 41.79) purely by swapping a per-clip MLP for a GRU over
+the sequence, features held fixed. Every model here scores one window in
+isolation, so the same change is untested and is not a feature-engineering
+question. Cheapest version: carry a short history of window scores into the
+decision, or fit on stacked windows, before reaching for anything recurrent.
+
+## Try a learned audio representation rather than more loudness statistics
+
+Loudness is measured to fail twice now: AUC 0.5020 here, and 1.5 dB of mean
+separation with "substantially" overlapping distributions in the sports-audio
+study. The same study's frozen AST embeddings beat its vision model. Log-mel
+over 2-second clips is the cheap first step, and the VOD audio is already
+downloaded.
