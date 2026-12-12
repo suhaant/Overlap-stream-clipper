@@ -38,8 +38,14 @@ export function labelChannels(rows, { clipDir, videos, ...opts } = {}) {
   }
 
   for (const [ch, g] of Object.entries(byChannel)) {
-    const times = g.rows.map(r => r.t);
-    const from = Math.min(...times), to = Math.max(...times);
+    // A loop rather than Math.min(...times): spreading an array of 664,723
+    // row timestamps into a call blows the stack, so the whole dataset was
+    // unlabellable at full size.
+    let from = Infinity, to = -Infinity;
+    for (const r of g.rows) {
+      if (r.t < from) from = r.t;
+      if (r.t > to) to = r.t;
+    }
     g.hours = (to - from) / 3_600_000;
 
     // Only events inside the window we have features for can ever be hit.
@@ -51,7 +57,7 @@ export function labelChannels(rows, { clipDir, videos, ...opts } = {}) {
     g.events = qualifyEvents(g.allEvents, {
       minPresses,
       topPerHour,
-      blocks: topPerHour > 0 ? windowBlocks(times, perBlock) : null,
+      blocks: topPerHour > 0 ? windowBlocks(g.rows.map(r => r.t), perBlock) : null,
     });
 
     for (const r of g.rows) {
