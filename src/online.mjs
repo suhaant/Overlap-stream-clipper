@@ -171,6 +171,9 @@ export class OnlineDetector {
    * cut a clip of the raid. Extends, never shortens, an existing quiet period.
    */
   suppressUntil(t) {
+    // Stamped with the last tick evaluated, not `t`: replay applies it before
+    // the first tick AFTER that one, which is where the live detector went deaf.
+    this.onMute?.(Number.isFinite(this.lastTick) ? this.lastTick : t, t);
     this.quietUntil = Math.max(this.quietUntil, t);
     this.state = 'idle';
     this.best = null;
@@ -225,6 +228,7 @@ export class OnlineDetector {
 export function advance(det, row, now = row?.t) {
   if (now < det.quietUntil) return null;
   if (row === null) {
+    det.onScore?.(now, null);
     if (now - det.lastTick >= det.tickMs) det.lastTick = now;
     // A chat that goes quiet while armed must still be able to commit.
     // Without this the detector sits armed until chat comes back, and fires
@@ -234,11 +238,12 @@ export function advance(det, row, now = row?.t) {
     return expireIfSettled(det, now);
   }
   const s = det.score(row);
+  if (Number.isFinite(s)) det.onScore?.(now, s);
   return Number.isFinite(s) ? advanceScored(det, now, s) : null;
 }
 
 /** Commit the best so far if the settle window has run out. */
-function expireIfSettled(det, now) {
+export function expireIfSettled(det, now) {
   if (det.state !== 'armed' || now - det.armedAt < det.settleMs) return null;
   const fired = { ...det.best, armedAt: det.armedAt, decidedAt: now, leadMs: now - det.best.t };
   det.state = 'idle';
