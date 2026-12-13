@@ -11,7 +11,7 @@ Tick items off, and add new ones as they surface.
 - [x] Detect and drop duplicate clips when one moment opens two spikes across the refractory boundary (src/dedupe.mjs, first-wins; see follow-up below)
 - [ ] `stream.online` / `stream.offline` handling: a chat socket connects happily to an offline channel and sits silent, so liveness must not be inferred from a successful join
 - [ ] Pass `maxBytes` from the per-channel config once the config-file item lands; budget `maxBytes x channels` against free disk at startup
-- [ ] Reconnect hardening: exponential backoff is in place but untested against a forced disconnect
+- [x] Reconnect hardening: the backoff schedule is driven through forced disconnects in tests/chat-reconnect.test.mjs (doubling, the 30s cap, reset on a successful open, and no reconnect after `close()`). Time is mocked, so nothing sleeps. Verified to have teeth: raising the cap, flattening the doubling to linear, and dropping the reset each fail the suite. Still unexercised against a real Twitch disconnect -- these drive a fake socket
 - [ ] Commit replay fixtures so the detector tests run without live data
 
 ## Detection quality
