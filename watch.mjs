@@ -15,6 +15,7 @@ import { measureMotion, vetoVerdict } from './src/veto.mjs';
 import { OnlineDetector, toCandidate, calibrationFor } from './src/online.mjs';
 import { loadModel, scorerFor } from './src/score.mjs';
 import { ClipDeduper } from './src/dedupe.mjs';
+import { ScoreTrace } from './src/scoretrace.mjs';
 import { enqueue } from './src/queue.mjs';
 import { buildRow } from './src/windowrow.mjs';
 import { measureSupply, targetFor } from './src/supply.mjs';
@@ -442,6 +443,9 @@ for (const ch of channels) {
       : null;
     run.target = target ?? null;
     const det = new OnlineDetector(scoreRow, fireThreshold, auto ? { autoCalibrate: auto } : {});
+    // Kept so the run can be re-scored at any threshold afterwards; see
+    // src/scoretrace.mjs. The fire list alone cannot say what a miss scored.
+    run.trace = new ScoreTrace({ channel: ch, startedAt, tickMs: det.tickMs }).attach(det);
     const recent = [];
     let announced = 0;
 
@@ -534,7 +538,12 @@ setTimeout(() => {
       target: r.target ?? null,
       fires: r.fires,
     }, null, 2) + '\n');
-    console.log(`\nscore it against the clip button with: npm run check-fires ${out}`);
+    if (r.trace) {
+      const tracePath = out.replace(/\.json$/, '.scores.json');
+      r.trace.write(tracePath);
+      console.log(`\nper-tick scores (${r.trace.t.length} ticks): ${tracePath}`);
+    }
+    console.log(`score it against the clip button with: npm run check-fires ${out}`);
     console.log('(clip labels lag by an hour or more -- a check run now will undercount)');
   }
   process.exit(0);

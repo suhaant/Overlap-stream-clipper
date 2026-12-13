@@ -231,13 +231,8 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   can never have audio or video features -- its frames were pruned long ago
   and its VODs are at the retention line
 
-- [ ] A live run is scored once and can never be re-scored. watch.mjs exports
-  only the fires, so the 11,790 messages it scored on sasavot are gone the
-  moment the process exits. That makes the budget-versus-signal question
-  unanswerable per run: for the 15 moments it missed there is no way to ask
-  whether they scored 0.70 or 0.20. Writing the per-tick scores, or just the
-  chat, alongside the export would make every run re-scoreable at any
-  threshold afterwards
+- [x] A live run is no longer scored once and lost: `watch.mjs --model` now writes `exports/live-watch-<ch>-<stamp>.scores.json` beside the fire export (per-tick scores, lulls as null, raid mutes), and `replayTrace(trace, threshold, opts)` in src/scoretrace.mjs re-runs the real state machine at any threshold; `peakBetween` answers "what did the miss score". Tested for exact reproduction of live fires, lulls, mutes and a disk round trip. UNRUN live. Not covered: the heuristic `SpikeDetector` path writes no trace, and a replay of an auto-calibrating run needs the same `autoCalibrate` opts passed (the live threshold drifted, a fixed one will not match). Chat itself is still not kept, so a different MODEL cannot be re-scored -- only a different threshold or settle window
+- [ ] No tool reads the `.scores.json` files yet. Once a run exists, `check-fires` should accept a trace and report, per labelled moment the run missed, the peak score inside its window -- the 0.70-or-0.20 question this was built to answer
 
 - [x] Does waiting buy anything? Measured: no. 30s and 60s tails added to the
   shipped feature set move precision by +0.004 and -0.001, neither clearing
