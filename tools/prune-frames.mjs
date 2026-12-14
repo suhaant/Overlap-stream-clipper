@@ -14,7 +14,8 @@
  * that point has no label yet, which is not the same as having a negative one.
  * Pass the same --lag you join with; it is unmeasured (see measure-lag).
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { labelChannels } from '../src/labelled.mjs';
 import { loadVideos } from '../src/clipstore.mjs';
 import { listFrames, planPrune, applyPrune } from '../src/frameprune.mjs';
@@ -25,11 +26,14 @@ const DATASET = flag('dataset', 'data/dataset.jsonl');
 const DIR = flag('dir', 'data/frames');
 
 if (!existsSync(DATASET)) { console.error(`${DATASET} not found. Run: npm run build-dataset`); process.exit(1); }
-const rows = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl(DATASET);
 const { usable, channels } = labelChannels(rows, { clipDir: flag('clips', 'data/clips'), videos: loadVideos() });
 
 const positives = channels.flatMap(c => usable[c].rows.filter(r => r.y === 1).map(r => ({ ch: r.ch, t: r.t })));
-const labelledThrough = Math.max(...rows.map(r => r.t));
+// A loop, not Math.max(...rows.map(...)): 665k timestamps as call arguments
+// throws RangeError, and this runs over every row, not one channel's.
+let labelledThrough = -Infinity;
+for (const r of rows) if (r.t > labelledThrough) labelledThrough = r.t;
 const frames = listFrames(DIR).filter(f => usable[f.ch]);
 
 const { drop, stats } = planPrune(frames, positives, {

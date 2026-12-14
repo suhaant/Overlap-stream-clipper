@@ -36,7 +36,8 @@
  * edges, and those rows are dropped.
  */
 
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { makeLogreg, MODEL_FEATURES, flatten } from '../src/model.mjs';
 import { loadVideos } from '../src/clipstore.mjs';
 import { labelChannels } from '../src/labelled.mjs';
@@ -52,7 +53,7 @@ const EDGE_MS = 30_000;
 
 if (!existsSync(DATASET)) { console.error(`${DATASET} not found.`); process.exit(1); }
 
-const rows = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl(DATASET);
 const { usable, channels } = labelChannels(rows, { clipDir: 'data/clips', videos: loadVideos() });
 
 for (const ch of channels) usable[ch].rows = flatten(withContext(usable[ch].rows));
@@ -62,7 +63,9 @@ const LIN = (train, features) => makeLogreg(train, { features, derive: (r) => r 
 
 /** Alternating time blocks, with the straddling edges dropped. */
 function split(chRows) {
-  const t0 = Math.min(...chRows.map(r => r.t));
+  // A loop: one busy channel is >100k rows, enough to overflow a spread.
+  let t0 = Infinity;
+  for (const r of chRows) if (r.t < t0) t0 = r.t;
   const train = [], test = [];
   for (const r of chRows) {
     const into = r.t - t0;
