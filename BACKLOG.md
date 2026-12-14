@@ -5,6 +5,10 @@ outcome — something that would survive review at the company this repo is aime
 Tick items off, and add new ones as they surface.
 
 ## Correctness and robustness
+- [x] Every tool that reads the dataset now streams it (`readJsonl`, src/jsonl.mjs): 13 tools did `readFileSync(DATASET, 'utf8')`, which CLAUDE.md records as ERR_STRING_TOO_LONG on the full file, and `prune-frames`/`ml-transfer` spread row timestamps into Math.max/min. tests/dataset-read.test.mjs fails if a tool reads a dataset whole again. Only syntax-checked and run on a 300k-row synthetic file for prune-frames: no dataset here, so run `npm run evaluate` locally once and confirm the numbers match docs/RESULTS.md
+- [ ] Still spreads over large arrays but not proven to overflow: `tools/moment-supply.mjs:74`, `src/supply.mjs:115` (`counts.push(...buckets)`, one entry per hour, so small). Audit when next touched
+- [ ] Note for the scheduled prompt: it says the posting stage does not exist. It does (src/post.mjs, `npm run post`, see Posting); only the live run is missing, and that needs YOUTUBE_* credentials
+
 - [x] Twitch HLS manifest tokens expire mid-stream; the buffer now re-resolves via yt-dlp and restarts ffmpeg with backoff (src/buffer.mjs). Untested against a real expiry: verify on a local multi-hour run
 - [ ] Restart leaves a footage gap of the backoff delay (1s+); `extract` handles it via the coverage floor, but a clip spanning a restart is cut from two discontinuous runs — check the concat output plays cleanly (needs local ffmpeg)
 - [x] Buffer has no disk ceiling — add a byte cap alongside `retainSec`, and a test
