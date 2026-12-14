@@ -31,7 +31,8 @@
  * average of the training channels.
  */
 
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { makeGbdt } from '../src/gbdt.mjs';
 import { makeLogreg, MODEL_FEATURES, flatten } from '../src/model.mjs';
 import { loadVideos } from '../src/clipstore.mjs';
@@ -57,7 +58,7 @@ const TREES = Number(flag('trees', 50));
 
 if (!existsSync(DATASET)) { console.error(`${DATASET} not found.`); process.exit(1); }
 
-const rows = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl(DATASET);
 const { usable, channels } = labelChannels(rows, { clipDir: 'data/clips', videos: loadVideos() });
 
 console.log('building context features...');

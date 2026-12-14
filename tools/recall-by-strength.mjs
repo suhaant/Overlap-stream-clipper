@@ -30,7 +30,8 @@
  *     one busiest channel decide the sign.
  */
 
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { peakPick, hitMask } from '../src/eval.mjs';
 import { makeLogreg, FEATURE_SETS } from '../src/model.mjs';
 import { makeRandom } from '../src/baselines.mjs';
@@ -60,7 +61,7 @@ if (!existsSync(DATASET)) {
   process.exit(1);
 }
 
-const rows = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl(DATASET);
 const { usable, channels } = labelChannels(rows, { clipDir: CLIP_DIR, videos: loadVideos() });
 
 /** Recall per bucket for one scorer on one channel, against every press event. */

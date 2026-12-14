@@ -11,7 +11,8 @@
  * obviously honest one.
  */
 
-import { readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { evaluate, bootstrapCI, DEFAULT_MATCH } from '../src/eval.mjs';
 import { BASELINES, makeLightor, makeRandom } from '../src/baselines.mjs';
 import { makeLogreg, weightReport, FEATURE_SETS } from '../src/model.mjs';
@@ -60,7 +61,7 @@ if (!existsSync(DATASET)) {
   process.exit(1);
 }
 
-const rows = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl(DATASET);
 const videos = loadVideos();
 
 const { usable, channels } = labelChannels(rows, {

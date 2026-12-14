@@ -7,7 +7,8 @@
  * leave-one-out, because this is for reading the model, not for scoring it --
  * the scores come from tools/evaluate.mjs and its channel-held-out folds.
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { makeLogreg, weightReport, FEATURE_SETS } from '../src/model.mjs';
 
 const DATASET = process.argv[2] ?? 'data/dataset.jsonl';
@@ -15,7 +16,7 @@ if (!existsSync(DATASET)) {
   console.error(`${DATASET} not found. Run: npm run build-dataset`);
   process.exit(1);
 }
-const rows = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl(DATASET);
 
 for (const set of Object.keys(FEATURE_SETS)) {
   const scorer = makeLogreg(rows, { features: FEATURE_SETS[set]() });

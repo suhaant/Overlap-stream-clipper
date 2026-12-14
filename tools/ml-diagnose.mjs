@@ -21,7 +21,8 @@
  *     columns of noise the fit was spending capacity on.
  */
 
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { makeLogreg, FEATURE_SETS, MODEL_FEATURES } from '../src/model.mjs';
 import { loadVideos } from '../src/clipstore.mjs';
 import { labelChannels } from '../src/labelled.mjs';
@@ -33,7 +34,7 @@ const DATASET = flag('dataset', 'data/dataset.jsonl');
 
 if (!existsSync(DATASET)) { console.error(`${DATASET} not found.`); process.exit(1); }
 
-const rows = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl(DATASET);
 const { usable, channels } = labelChannels(rows, { clipDir: 'data/clips', videos: loadVideos() });
 
 console.log(`${rows.length.toLocaleString()} windows, ${channels.length} channels\n`);

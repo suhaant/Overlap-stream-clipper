@@ -30,7 +30,8 @@
  * knob that turned out to matter.
  */
 
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { OnlineDetector, replayRow, calibrateThreshold, advanceScored } from '../src/online.mjs';
 import { makeLogreg, FEATURE_SETS } from '../src/model.mjs';
 import { loadVideos } from '../src/clipstore.mjs';
@@ -51,7 +52,7 @@ const HOUR = 3_600_000;
 /** An hour needs this many scored windows before its counts mean anything. */
 const MIN_ROWS_PER_HOUR = 300;
 
-const rows = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl(DATASET);
 const { usable, channels } = labelChannels(rows, { clipDir: 'data/clips', videos: loadVideos() });
 
 function pearson(xs, ys) {

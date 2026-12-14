@@ -24,7 +24,8 @@
  * Bootstrap intervals over channels, because with 20-odd channels a mean
  * difference of 0.01 is noise and the repo has been burned by reading one.
  */
-import { readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { evaluate, bootstrapCI } from '../src/eval.mjs';
 import { makeLogreg, FEATURE_SETS, TAIL_SCALES } from '../src/model.mjs';
 import { loadVideos } from '../src/clipstore.mjs';
@@ -46,7 +47,7 @@ if (!existsSync(DATASET)) {
   process.exit(1);
 }
 
-const all = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const all = await readJsonl(DATASET);
 const probe = `t${Math.max(...TAIL_SCALES)}_msgRate`;
 const rows = all.filter(r => r[probe] !== undefined);
 console.log(`${all.length.toLocaleString()} windows, ${rows.length.toLocaleString()} with a full tail (${all.length - rows.length} dropped from every arm)`);

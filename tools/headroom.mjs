@@ -22,7 +22,8 @@
  * The gap between ORACLE and BUDGET is the part no amount of modelling
  * reaches. It is the part that needs a signal chat does not contain.
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { evaluate, bootstrapCI } from '../src/eval.mjs';
 import { makeLogreg, FEATURE_SETS } from '../src/model.mjs';
 import { loadVideos } from '../src/clipstore.mjs';
@@ -37,7 +38,7 @@ const TOP_PER_HOUR = Number(flag('top-per-hour', 6));
 const TOLERANCE = Number(flag('tolerance', 3));
 
 if (!existsSync(DATASET)) { console.error(`${DATASET} not found`); process.exit(1); }
-const rows = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl(DATASET);
 const { usable, channels } = labelChannels(rows, {
   clipDir: 'data/clips', videos: loadVideos(),
   topPerHour: TOP_PER_HOUR, minPresses: 0, toleranceSec: TOLERANCE,

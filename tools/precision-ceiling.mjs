@@ -16,10 +16,11 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { labelChannels } from '../src/labelled.mjs';
 import { loadVideos } from '../src/clipstore.mjs';
 
-const rows = readFileSync('data/dataset.jsonl', 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl('data/dataset.jsonl');
 const videos = loadVideos();
 const { byChannel } = labelChannels(rows, { clipDir: 'data/clips', videos });
 

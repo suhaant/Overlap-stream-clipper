@@ -15,7 +15,8 @@
  *   node tools/train.mjs --features rate --out data/model-rate.json
  */
 
-import { readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { loadVideos } from '../src/clipstore.mjs';
 import { labelChannels } from '../src/labelled.mjs';
 import { makeLogreg, FEATURE_SETS, MODEL_FEATURES } from '../src/model.mjs';
@@ -40,7 +41,7 @@ if (!existsSync(DATASET)) {
   process.exit(1);
 }
 
-const rows = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl(DATASET);
 const { usable, channels } = labelChannels(rows, { clipDir: CLIP_DIR, videos: loadVideos() });
 
 const train = channels.flatMap(c => usable[c].rows);

@@ -25,7 +25,7 @@
  * Honest about cost: this fits one model per held-out channel, then sweeps
  * thresholds over cached scores, so the fits dominate and the sweep is free.
  */
-import { readFileSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { labelChannels } from '../src/labelled.mjs';
 import { loadVideos } from '../src/clipstore.mjs';
 import { makeLogreg, FEATURE_SETS } from '../src/model.mjs';
@@ -38,7 +38,7 @@ const TOP_PER_HOUR = Number(flag('top-per-hour', 0));   // 0 = every real press 
 const TOLERANCE_SEC = Number(flag('tolerance', 3));
 const RATES = [2, 4, 6, 9, 12, 18, 24, 36, 48];
 
-const rows = readFileSync('data/dataset.jsonl', 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl('data/dataset.jsonl');
 const { byChannel } = labelChannels(rows, {
   clipDir: 'data/clips', videos: loadVideos(), topPerHour: TOP_PER_HOUR, toleranceSec: TOLERANCE_SEC,
 });

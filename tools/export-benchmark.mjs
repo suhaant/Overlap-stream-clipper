@@ -19,7 +19,8 @@
  *
  * Channels are named, because which channels they were is part of the claim.
  */
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { labelChannels } from '../src/labelled.mjs';
 import { loadVideos } from '../src/clipstore.mjs';
 import { MODEL_FEATURES, modelFeatures } from '../src/model.mjs';
@@ -31,7 +32,7 @@ const DATASET = flag('dataset', 'data/dataset.jsonl');
 const TOP_PER_HOUR = Number(flag('top-per-hour', 6));
 const OUT = flag('out', `exports/benchmark-${new Date().toISOString().slice(0, 10)}.json`);
 
-const rows = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl(DATASET);
 const { byChannel } = labelChannels(rows, {
   clipDir: 'data/clips', videos: loadVideos(), topPerHour: TOP_PER_HOUR,
 });

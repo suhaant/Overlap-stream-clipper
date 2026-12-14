@@ -22,7 +22,8 @@
  * happened to move.
  */
 
-import { readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
+import { readJsonl } from '../src/jsonl.mjs';
 import { makeLogreg, FEATURE_SETS, MODEL_FEATURES, flatten } from '../src/model.mjs';
 import { makeGbdt, featureImportance } from '../src/gbdt.mjs';
 import { loadVideos } from '../src/clipstore.mjs';
@@ -39,7 +40,7 @@ const OUT = flag('out', 'data/ml-compare.json');
 
 if (!existsSync(DATASET)) { console.error(`${DATASET} not found.`); process.exit(1); }
 
-const rows = readFileSync(DATASET, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = await readJsonl(DATASET);
 const { usable, channels } = labelChannels(rows, { clipDir: 'data/clips', videos: loadVideos() });
 
 /**
