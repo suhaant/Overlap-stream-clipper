@@ -2367,3 +2367,71 @@ it is started:
 - **Audio features that are not loudness.** `src/audio.mjs` measures level,
   onset and dead air. Pitch, laughter and speech rate are different
   questions, and none of them was tested here.
+
+## Memory over the window sequence: a null on what ships, a hint in the bulk ranking
+
+Every model here scores one 1-second window on its own. The one result the
+literature isolates cleanly is architectural: holding features fixed and
+replacing an MLP with a GRU gained 8.2 mAP. This tests the cheap analogue of
+that — past context added to the same features, measured on what the product
+actually ships on.
+
+Three arms, leave-one-channel-out, re-fit per fold, on the 664,723-row
+dataset (`tools/sequence-experiment.mjs`):
+
+- **base** — the shipped `rateAndConvergence` features.
+- **scoreHistory** — a two-stage stacker. Stage 2 reads stage 1's own score
+  trajectory: the score at t-1s through t-60s, the current score minus its
+  mean over the last 30s, rolling maxima, and the time since the score last
+  passed the channel's running 90th percentile.
+- **featureHistory** — the base features plus lagged copies of `w4_msgRate`,
+  `w4_chatters`, `w4_topTokenShare` and `w4_crowdRepetition` at t-30s, t-60s
+  and t-120s.
+
+On the 8 channels deep enough to measure (739 scored events):
+
+| arm | P@6/h | weighted recall | AP | AUC |
+|---|--:|--:|--:|--:|
+| base | 0.0431 | 0.643 | 0.0312 | 0.658 |
+| scoreHistory | 0.0402 | 0.622 | 0.0296 | 0.662 |
+| featureHistory | 0.0430 | 0.649 | 0.0308 | 0.650 |
+
+Every one of the eight paired bootstrap intervals spans zero. The point
+estimates for scoreHistory are slightly negative. Hit counts move by about ten
+out of roughly 1,700-2,000 picks per channel, in both directions.
+
+**The one effect that survives is AUC, and only away from the top.**
+scoreHistory gains +0.026 AUC [+0.006, +0.045] over all 22 channels and +0.029
+[+0.006, +0.053] over the 19 with enough raw events — but it does not appear on
+the 8 solid channels, and it does not carry into precision@6, weighted recall
+or AP. Memory improves the bulk ranking and not the top of it, which is the
+only part that ships. With roughly 24 intervals per channel set and no
+multiple-comparison correction, one flag at 95% is close to what chance alone
+would produce.
+
+The likely reason the top does not move: `peakPick` already applies a 45-second
+refractory. Smoothing a score over the preceding minute mostly re-ranks
+neighbouring seconds of the same burst, and the refractory has already
+collapsed those into a single pick. That is a hypothesis — the ablation without
+the refractory was not run.
+
+**The caveat that could overturn this.** History is matched by timestamp, and
+a fifth of the dataset has no match to reach back to: the t-120s lag is missing
+for 24.7% of rows, t-60s for 22.1%, t-30s for 19.5%. Those are the sparse and
+gappy stretches of the file. A rerun restricted to contiguous 1-second runs is
+a different experiment and was not done.
+
+This is a null about *logistic-regression* memory. It says the information is
+not linearly recoverable from a score trajectory; it does not say a recurrent
+model would find nothing, which is what the literature actually reported.
+
+### What the channel census changed about how this was read
+
+`tools/channel-events.mjs` reports what each channel can support. The bar that
+matters is not clip events but *scored* events, after `qualifyEvents` applies
+the per-hour quota: 19 of 24 channels clear 25 raw events, but only 8 clear 25
+scored ones, and those 8 carry 84% of all scored events. The extreme AP swings
+in this experiment all landed on thin channels — singsing (7 scored events),
+zerkaa (6, from 72 rows), squeezie (5) — exactly the pattern that produced the
+phantom audio gain. Reading the headline off the 8 is why this is reported as a
+null rather than a win.

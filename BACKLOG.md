@@ -264,14 +264,17 @@ aggregate, 11 MB/hour, projecting 7.6 GB/month. Disk is a non-issue.
   and a channel that is mostly paused video would have most of its fires
   removed. Worth watching before the threshold is trusted everywhere
 
-## Report per-channel event counts in every modality test
+## DONE Report per-channel event counts in every modality test
 
-`tools/modality-experiment.mjs` prints the aggregate and a paired bootstrap,
-and both were misleading for two full cycles because channels holding 1-13
-events voted equally with channels holding 102. Print the per-channel event
-count next to each arm's precision, and either weight by events or drop
-channels under 25, so the next test cannot repeat it. See the audio section
-of docs/FINDINGS.md.
+`tools/channel-events.mjs` prints the census: rows, positives, raw events,
+*scored* events, coverage hours and events/hour per channel. The distinction
+that mattered turned out to be raw versus scored: `qualifyEvents` applies the
+per-hour quota before precision@K sees anything, so 19 of 24 channels clear 25
+raw events but only 8 clear 25 scored ones, and those 8 carry 84% of all
+scored events. `tools/sequence-experiment.mjs` reports all three channel sets
+and reads its headline off the 8. Still to do: fold the same three-set
+reporting into `tools/modality-experiment.mjs`, which is the tool that
+produced the phantom audio gain in the first place.
 
 ## Transcribe the streamer over labelled windows
 
@@ -281,14 +284,28 @@ out to be a coin, but what is being said is a different question from how
 loud it is. Whisper over the 30 seconds before each labelled instant, then
 the same three arms on the same folds.
 
-## Give the detector memory over the window sequence
+## DONE (null) Give the detector memory over the window sequence
 
-The clearest instruction in docs/LITERATURE.md. A sports-audio study got
-+8.2 mAP (33.55 to 41.79) purely by swapping a per-clip MLP for a GRU over
-the sequence, features held fixed. Every model here scores one window in
-isolation, so the same change is untested and is not a feature-engineering
-question. Cheapest version: carry a short history of window scores into the
-decision, or fit on stacked windows, before reaching for anything recurrent.
+Measured, `tools/sequence-experiment.mjs`: two memory arms against the shipped
+model, leave-one-channel-out, re-fit per fold, nested so stage 1 never sees the
+held-out channel. On the 8 channels deep enough to measure, all eight paired
+intervals span zero and precision@6/h does not move. The only surviving effect
+is +0.026 AUC for the score-history stacker across all 22 channels, which does
+not appear on the 8 and does not reach precision, recall or AP. See the
+sequence section of docs/FINDINGS.md.
+
+Three follow-ups, in the order worth doing:
+
+- **Rerun on contiguous 1-second runs only.** History is matched by timestamp
+  and a fifth of rows have nothing to reach back to: t-120s is missing for
+  24.7% of rows. The null may be partly a coverage artefact.
+- **Ablate `peakPick`'s 45s refractory.** The likely reason the top of the
+  ranking does not move is that the refractory already collapses neighbouring
+  seconds of one burst into a single pick, which is most of what smoothing
+  does. Untested.
+- **Then, and only then, something recurrent.** This null is about
+  logistic-regression memory. It says a score trajectory is not linearly
+  separable; the published result used a GRU.
 
 ## Try a learned audio representation rather than more loudness statistics
 
