@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { readJsonl } from './src/jsonl.mjs';
+import { spanMinutes } from './src/chatlog.mjs';
 import { SpikeDetector } from './src/detector.mjs';
 import { classify, score } from './src/classify.mjs';
 
@@ -20,10 +21,9 @@ const flags = Object.fromEntries(
 const verbose = Boolean(flags.verbose);
 delete flags.verbose;
 
-const lines = readFileSync(file, 'utf8').trim().split('\n').filter(Boolean);
+const rows = await readJsonl(file);
 const byChannel = new Map();
-for (const l of lines) {
-  const m = JSON.parse(l);
+for (const m of rows) {
   if (!byChannel.has(m.ch)) byChannel.set(m.ch, []);
   byChannel.get(m.ch).push(m);
 }
@@ -50,10 +50,7 @@ for (const [ch, msgs] of byChannel) {
   totals.considered += det.stats.considered;
 }
 
-const span = (() => {
-  const all = lines.map(l => JSON.parse(l).t);
-  return (Math.max(...all) - Math.min(...all)) / 60000;
-})();
+const span = spanMinutes(rows);
 
 console.log(`\n${file}`);
 console.log(`${totals.messages} messages · ${byChannel.size} channels · ${span.toFixed(1)} min`);

@@ -115,3 +115,20 @@ export function parseHourKey(key) {
   const [, y, mo, d, h] = m.map(Number);
   return Date.UTC(y, mo - 1, d, h);
 }
+
+/**
+ * Minutes between the first and last row's `t`.
+ *
+ * A loop, not Math.max(...times): a day of aggregate chat is several hundred
+ * thousand rows, and spreading that many arguments throws RangeError (Maximum
+ * call stack size exceeded). replay.mjs did exactly that on any file past
+ * roughly 125k messages, after the replay itself had already finished.
+ */
+export function spanMinutes(rows) {
+  let lo = Infinity, hi = -Infinity;
+  for (const r of rows) {
+    if (r.t < lo) lo = r.t;
+    if (r.t > hi) hi = r.t;
+  }
+  return rows.length ? (hi - lo) / 60000 : 0;
+}

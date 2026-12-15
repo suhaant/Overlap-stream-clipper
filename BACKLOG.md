@@ -6,7 +6,8 @@ Tick items off, and add new ones as they surface.
 
 ## Correctness and robustness
 - [x] Every tool that reads the dataset now streams it (`readJsonl`, src/jsonl.mjs): 13 tools did `readFileSync(DATASET, 'utf8')`, which CLAUDE.md records as ERR_STRING_TOO_LONG on the full file, and `prune-frames`/`ml-transfer` spread row timestamps into Math.max/min. tests/dataset-read.test.mjs fails if a tool reads a dataset whole again. Only syntax-checked and run on a 300k-row synthetic file for prune-frames: no dataset here, so run `npm run evaluate` locally once and confirm the numbers match docs/RESULTS.md
-- [ ] Still spreads over large arrays but not proven to overflow: `tools/moment-supply.mjs:74`, `src/supply.mjs:115` (`counts.push(...buckets)`, one entry per hour, so small). Audit when next touched
+- [x] `replay.mjs` spread every message timestamp into `Math.max/min` (overflow past ~125k messages) and read the file as one string; now streams via `readJsonl` and uses `spanMinutes` (src/chatlog.mjs, tests/replay.test.mjs)
+- [ ] Still spreads over large arrays but not proven to overflow (`audio-probe.mjs:124` spreads one moment's slice, also small): `tools/moment-supply.mjs:74`, `src/supply.mjs:115` (`counts.push(...buckets)`, one entry per hour, so small). Audit when next touched
 - [ ] Note for the scheduled prompt: it says the posting stage does not exist. It does (src/post.mjs, `npm run post`, see Posting); only the live run is missing, and that needs YOUTUBE_* credentials
 
 - [x] Twitch HLS manifest tokens expire mid-stream; the buffer now re-resolves via yt-dlp and restarts ffmpeg with backoff (src/buffer.mjs). Untested against a real expiry: verify on a local multi-hour run
