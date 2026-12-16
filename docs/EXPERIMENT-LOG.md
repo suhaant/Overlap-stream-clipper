@@ -17,7 +17,7 @@ index and the verdict, not the detail.
 | 3 | Sequence memory (logreg) | 2026-12-14 | **null** | flat; all 8 intervals span zero |
 | 1 | Hard negatives (by chat rate) | 2026-12-15 | **negative** | -0.034 [-0.055, -0.016] covered |
 | 2 | Per-channel adaptation | — | not started | — |
-| 3b | Sequence memory, contiguous runs | — | not started | — |
+| 3b | Sequence memory, contiguous runs | 2026-12-15 | **underpowered** | untestable: 12.5% of rows survive |
 | 4 | Refractory ablation | 2026-12-15 | **45s matched, not beaten** | flat 10s-180s; 0s costs 3.5x |
 | 5 | Drop 13 derived columns | — | not started | — |
 | 6 | Learned audio representation | — | blocked on audio | — |
@@ -238,6 +238,79 @@ This agent and the refractory agent, working in separate worktrees with no
 contact, both reported that `evaluate()`'s per-hour quota is computed from
 calendar span rather than recorded time, and both gave ohnepixel's 291h-vs-32h
 as the example. Two independent confirmations of the same defect.
+
+## Sequence memory on contiguous runs — underpowered, not an answer (2026-12-15)
+
+Branch `exp/contiguous-sequence`, a `--contiguous` flag on
+`tools/sequence-experiment.mjs`. Reproduce with
+`node tools/sequence-experiment.mjs --contiguous 120` (2-4 minutes).
+
+**Tried.** The same three arms restricted to rows inside a contiguous
+1-second run long enough to fill the longest lag, to test whether the original
+null was a coverage artefact of zero-filled history.
+
+**Result: the test does not exist at this sample size.** The premise in
+EXPERIMENTS.md — that the surviving set "should still be large" — was wrong.
+
+| filter | rows kept | positives | events reachable | of the 8 deciding channels |
+| --- | --- | --- | --- | --- |
+| unfiltered | 640,431 | 3,600 | 876 | 8 (739 events) |
+| contiguous 60s | 131,284 (20.5%) | 1,006 | 230 | 6 (219 events) |
+| contiguous 120s | 80,348 (12.5%) | 615 | 133 | 4 (130 events) |
+
+At 120s only 4 of the 8 deciding channels survive, and ohnepixel alone holds 90
+of their 130 events — a 4-channel set that is really two channels. elajjaz,
+gotaga, rumathra and kyedae vanish entirely. Every bootstrap interval is over
+2-6 channels.
+
+All precision@6/h intervals on the 8-channel sets span zero in all four
+filtered runs. One interval clears zero — scoreHistory at 120s over all
+channels, [+0.0004, +0.0140] — at n=6, and the 60s run has the opposite sign
+for the same arm. That is noise, not a finding.
+
+**What it taught us.** 88.6% of gaps are exactly 1000ms, but the breaks are
+scattered rather than clustered — about one per nine rows — so an unbroken
+120-row run is rare. And the sparse stretches the hypothesis worried about are
+where most of the deep channels' events live, so filtering them out removes
+the test rather than the noise.
+
+**Verdict.** The original unfiltered null stands with its caveat intact. It is
+not confirmed on a clean set, because there is no clean set large enough to
+confirm it on. Do not cite this as a confirmation.
+
+**What would actually settle it.** An event-level or block bootstrap rather
+than a channel bootstrap, which would use all the rows instead of discarding
+87.5% of them. Or more continuous recording on elajjaz, gotaga, rumathra and
+kyedae — but first check whether those four are sparse because of recorder
+gaps, a data-build issue, or `data/live-windows.json`, which nobody has looked
+at.
+
+### The second harness defect: 14.3% of events cannot be hit at all
+
+Independently verified from the dataset, not taken on trust. The match window
+is `{ maxLeadSec: 45, graceSec: 5 }`, so a row at time t can claim an event at
+`atMs` only if `t` falls in `[atMs - 45s, atMs + 5s]`. For 106 of the 739
+scored events on the deciding channels, no such row exists:
+
+| channel | scored events | reachable | unreachable |
+| --- | --- | --- | --- |
+| ohnepixel | 214 | 181 | 33 |
+| bratishkinoff | 123 | 108 | 15 |
+| elajjaz | 120 | 111 | 9 |
+| sasavot | 116 | 99 | 17 |
+| gotaga | 56 | 50 | 6 |
+| frametamer666 | 44 | 44 | 0 |
+| rumathra | 39 | 22 | 17 |
+| kyedae | 27 | 18 | 9 |
+| **total** | **739** | **633** | **106 (14.3%)** |
+
+Those events sit in the recall denominator and cannot be reached by any
+scorer, however good. **The recall ceiling is therefore about 0.857, not
+1.000**, and every recall figure in this repo is understated by roughly that
+factor. rumathra is the worst case: 17 of its 39 events, 44%, are unreachable.
+
+This is independent of the quota bug. The harness now has two known defects,
+both found by experiments that were looking for something else.
 
 ## What the three nulls have in common
 
