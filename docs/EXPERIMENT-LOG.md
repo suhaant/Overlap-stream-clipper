@@ -390,12 +390,14 @@ convergence signal. The first run on that instruction selected silent rows —
 the three briefs written for these experiments contained a factual error about
 the repo, and in both cases the agent caught it rather than the orchestrator.
 
-## What the three nulls have in common
+## What the nulls have in common
 
 Each one tested a cheap proxy for a signal rather than the signal itself: still
-frames for motion, loudness for sound, a linear fit for sequence. The pattern
-is worth naming because it predicts which of the queued experiments are worth
-most — the ones that stop using a proxy.
+frames for motion, loudness for sound, a linear fit for sequence, chat rate for
+a hard negative. The pattern is worth naming because it predicts which of the
+queued experiments are worth most — the ones that stop using a proxy. It also
+predicts the failure mode of a brief: three of the four proxies were written
+into the brief by the orchestrator, not chosen by the agent running it.
 
 The second pattern is methodological and it has already bitten twice. Both the
 audio gain and, on a looser channel bar, the sequence gain appeared on thin
