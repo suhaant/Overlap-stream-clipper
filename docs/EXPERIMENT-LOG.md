@@ -18,7 +18,7 @@ index and the verdict, not the detail.
 | 1 | Hard negatives | — | not started | — |
 | 2 | Per-channel adaptation | — | not started | — |
 | 3b | Sequence memory, contiguous runs | — | not started | — |
-| 4 | Refractory ablation | — | not started | — |
+| 4 | Refractory ablation | 2026-12-15 | **45s matched, not beaten** | flat 10s-180s; 0s costs 3.5x |
 | 5 | Drop 13 derived columns | — | not started | — |
 | 6 | Learned audio representation | — | blocked on audio | — |
 | 7 | Streamer transcription | — | blocked on audio | — |
@@ -103,6 +103,83 @@ experiment 3b and experiment 4 — and anything recurrent comes after those.
 
 ---
 
+## Refractory ablation — 45s is matched, not beaten (2026-12-15)
+
+Branch `exp/refractory-ablation`, `tools/refractory-sweep.mjs`. Reproduce with
+`node tools/refractory-sweep.mjs` (about 1 minute).
+
+**Tried.** `peakPick`'s `refractorySec` swept over 0, 5, 10, 15, 20, 30, 45,
+60, 90, 120, 180 on the shipped model, leave-one-channel-out, 22 fits.
+
+**Result.** On the 8 deciding channels, nothing from 10s to 180s is
+distinguishable from 45s. Only 0s and 5s are clearly worse; 10s is borderline
+(upper CI edge -0.000). 45s is not optimal — it sits on a flat plateau that
+starts around 10-15s.
+
+| refractory | precision@6/h | recall | hits | paired delta vs 45s |
+| --- | --- | --- | --- | --- |
+| 0s | 0.030 [0.019, 0.045] | 0.078 | 46 | -0.075 [-0.110, -0.049] |
+| 5s | 0.083 [0.052, 0.132] | 0.210 | 127 | -0.022 [-0.032, -0.013] |
+| 10s | 0.100 [0.066, 0.151] | 0.247 | 152 | -0.006 [-0.011, -0.000] |
+| 30s | 0.106 [0.071, 0.156] | 0.259 | 161 | +0.001 [-0.004, 0.005] |
+| **45s** | 0.106 [0.071, 0.153] | 0.256 | 162 | baseline |
+| 90s | 0.105 [0.072, 0.150] | 0.253 | 161 | -0.001 [-0.006, 0.005] |
+| 180s | 0.102 [0.070, 0.144] | 0.243 | 157 | -0.003 [-0.012, 0.005] |
+
+**What it taught us — 1: most of the detector is suppression, not scoring.**
+Removing the refractory entirely drops precision from 0.106 to 0.030, a factor
+of 3.5, and hits from 162 to 46. Without suppression the top picks are
+adjacent seconds of the same burst, which claim one event between them and
+waste the rest. About **72% of the shipped detector's hits come from
+suppression rather than from scoring** (1 - 46/162; a point estimate, and the
+0s interval is wide).
+
+**What it taught us — 2: the collapse needs 10-15s, not 45s.** By 10s precision
+is within 0.006 of 45s. This confirms the hypothesis the sequence null
+pointed at — the refractory already collapses neighbouring seconds of one
+burst, which is most of what temporal smoothing does, so there was nothing
+left for memory to add at the top of the ranking. The sequence null and this
+result are the same fact seen twice.
+
+**Spent?** Yes. 45s is defensible and there is no better value to be had.
+The question is closed.
+
+### The quota bug this experiment found
+
+`labelChannels` sets `g.hours = (to - from) / 3_600_000` — the calendar span
+between a channel's first and last row. `evaluate` then sets
+`k = perHour * hours`. For channels recorded in separate sessions weeks apart
+that inflates the quota badly. Measured directly from the dataset:
+
+| channel | rows | span hours | recorded hours | ratio |
+| --- | --- | --- | --- | --- |
+| bratishkinoff | 124,479 | 291.2 | 45.5 | 6.4x |
+| ohnepixel | 106,448 | 291.2 | 32.0 | 9.1x |
+| sasavot | 79,979 | 320.2 | 34.9 | 9.2x |
+| thetremba | 33,617 | 320.2 | 28.0 | 11.4x |
+| mobilmobil | 28,432 | 337.4 | 22.5 | 15.0x |
+
+So "6 fires per hour" has in fact been 6 fires per hour of *calendar span*,
+which is 40-90 fires per recorded hour. Two consequences:
+
+- **Every precision@6/h number in this repo is computed against a quota 5-15x
+  too large**, including the 0.0431 baseline. Comparisons between arms under
+  the same quota stay valid — which is why the sequence null still stands —
+  but the absolute numbers do not mean what they say.
+- **The quota choice can flip a verdict.** Under the span quota, refractories
+  of 90-180s read as *better* than 45s (+0.019 [0.011, 0.030] at 180s). They
+  are not: hits fall from 491 to 243 and recall from 0.65 to 0.35. Precision
+  only rises because with so few picks available, precision@K divides by the
+  picks that exist rather than by K. Under the coverage quota that apparent
+  gain disappears.
+
+`g.hours` also feeds `perBlock`, which decides which events `qualifyEvents`
+counts as scored, so the 8-channel set is itself derived from the inflated
+figure. Not yet measured: what fixing it does to that set.
+
+Fixing this changes every number in FINDINGS.md, so it is a decision rather
+than a patch. It is not fixed.
+
 ## What the three nulls have in common
 
 Each one tested a cheap proxy for a signal rather than the signal itself: still
@@ -114,3 +191,13 @@ The second pattern is methodological and it has already bitten twice. Both the
 audio gain and, on a looser channel bar, the sequence gain appeared on thin
 channels and vanished on deep ones. `node tools/channel-events.mjs` is the
 first thing to run before believing any result in this file.
+
+
+---
+
+The refractory result adds a third pattern, and it is the uncomfortable one:
+the harness itself can be the finding. Sweeping a constant turned up a quota
+bug that has been inflating every precision number in this repo by 5-15x. Any
+experiment here is only as trustworthy as the measurement it is run through,
+so when a result looks structural rather than behavioural, suspect the
+harness before the model.
