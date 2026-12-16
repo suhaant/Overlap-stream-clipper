@@ -15,7 +15,7 @@ index and the verdict, not the detail.
 | — | Video scene score, 1 frame / 5s | 2026-12-10 | **null** | AUC 0.5006 — a coin |
 | — | Audio loudness statistics | 2026-12-11 | **null** | AUC 0.5020 — a coin |
 | 3 | Sequence memory (logreg) | 2026-12-14 | **null** | flat; all 8 intervals span zero |
-| 1 | Hard negatives | — | not started | — |
+| 1 | Hard negatives (by chat rate) | 2026-12-15 | **negative** | -0.034 [-0.055, -0.016] covered |
 | 2 | Per-channel adaptation | — | not started | — |
 | 3b | Sequence memory, contiguous runs | — | not started | — |
 | 4 | Refractory ablation | 2026-12-15 | **45s matched, not beaten** | flat 10s-180s; 0s costs 3.5x |
@@ -179,6 +179,65 @@ figure. Not yet measured: what fixing it does to that set.
 
 Fixing this changes every number in FINDINGS.md, so it is a decision rather
 than a patch. It is not fixed.
+
+## Hard negatives by chat rate — negative, and only half the hypothesis (2026-12-15)
+
+Branch `exp/hard-negatives`, `tools/hard-negatives.mjs`. Reproduce with
+`node tools/hard-negatives.mjs` (about 3 minutes).
+
+**Tried.** Six arms that keep every positive and select the negatives the fit
+sees — top 50/25/10% by the channel's own `w4_msgRate` rank, top 25% by
+pooled rate, and deterministic weighted samples at pct^2 and pct^6 — against
+the flat fit, leave-one-channel-out, 22 refits per arm. The negative budget is
+fixed at 40,000, so the arms differ in *which* negatives are seen, not how
+many.
+
+**Result.** Worse, on every metric, monotonically with how aggressive the
+selection is. On the 8 deciding channels:
+
+| arm | precision@6/h (covered) | delta vs flat | AP | delta |
+| --- | --- | --- | --- | --- |
+| flat | 0.106 [0.071, 0.153] | | 0.031 | |
+| top 50% by channel rate | 0.071 | -0.034 [-0.055, -0.016] | 0.019 | -0.012 [-0.027, -0.003] |
+| top 25% by channel rate | 0.038 | -0.068 [-0.120, -0.031] | 0.008 | -0.023 [-0.051, -0.006] |
+| top 25% by global rate | 0.035 | -0.071 [-0.123, -0.034] | 0.010 | -0.022 [-0.049, -0.005] |
+| sampled pct^2 | 0.063 | -0.042 [-0.081, -0.013] | 0.015 | -0.016 [-0.037, -0.004] |
+| sampled pct^6 | 0.038 | -0.068 [-0.118, -0.032] | 0.008 | -0.023 [-0.051, -0.006] |
+
+No arm is better on any metric. AP drops with an interval excluding zero in all
+six.
+
+**What it taught us — the quiet negatives are load-bearing.** At a fixed
+budget, every swap of easy negatives for loud ones made the ranking worse, and
+worse in proportion to how many were swapped. The quiet seconds are not dead
+weight: they are what tells the fit where the floor is. This is the opposite
+of the hypothesis and it is the more useful half of the result.
+
+**Why it probably failed, and why that matters.** "Loud" was `w4_msgRate`, and
+loud is exactly what the shipped model already scores on — `messages_r4` and
+`chatters_r4` are two of the fifteen features in `rateAndConvergence`.
+Selecting negatives by the model's own strongest input is close to selecting
+on its own score, which strips the fit's ability to calibrate the low end.
+
+**This tested only half the hypothesis.** The hypothesis in EXPERIMENTS.md
+names copypasta, raids, giveaway spam and entry spam. Those are *convergence*
+phenomena, not loudness phenomena, and the dataset has direct columns for them
+that this round did not use: `w4_crowdRepetition`, `w4_topTokenShare`,
+`w4_msgRepetition`, `w4_crowdDiversity`, `w4_commandShare`, `w4_clipRequest`.
+There is no `rate` column in the dataset — the brief was wrong about that, and
+`w4_msgRate` was the right stand-in for what the brief asked, which was not
+what the doc asked. A convergence-selected round is running on the same
+branch.
+
+**Spent?** Not yet. Rate-selected hard negatives are spent and clearly
+negative. Convergence-selected ones are untested.
+
+### Independently found the same quota bug
+
+This agent and the refractory agent, working in separate worktrees with no
+contact, both reported that `evaluate()`'s per-hour quota is computed from
+calendar span rather than recorded time, and both gave ohnepixel's 291h-vs-32h
+as the example. Two independent confirmations of the same defect.
 
 ## What the three nulls have in common
 
