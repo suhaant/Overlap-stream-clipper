@@ -15,7 +15,8 @@ index and the verdict, not the detail.
 | — | Video scene score, 1 frame / 5s | 2026-12-10 | **null** | AUC 0.5006 — a coin |
 | — | Audio loudness statistics | 2026-12-11 | **null** | AUC 0.5020 — a coin |
 | 3 | Sequence memory (logreg) | 2026-12-14 | **null** | flat; all 8 intervals span zero |
-| 1 | Hard negatives (by chat rate) | 2026-12-15 | **negative** | -0.034 [-0.055, -0.016] covered |
+| 1 | Hard negatives (rate) | 2026-12-15 | **negative** | -0.034 [-0.055, -0.016] covered |
+| 1b | Hard negatives (convergence) | 2026-12-15 | **null** | best arm indistinguishable from flat |
 | 2 | Per-channel adaptation | — | not started | — |
 | 3b | Sequence memory, contiguous runs | 2026-12-15 | **underpowered** | untestable: 12.5% of rows survive |
 | 4 | Refractory ablation | 2026-12-15 | **45s matched, not beaten** | flat 10s-180s; 0s costs 3.5x |
@@ -311,6 +312,83 @@ factor. rumathra is the worst case: 17 of its 39 events, 44%, are unreachable.
 
 This is independent of the quota bug. The harness now has two known defects,
 both found by experiments that were looking for something else.
+
+## Hard negatives by convergence — a null, and the mechanism confirmed (2026-12-15)
+
+Branch `exp/hard-negatives`, commit `483e667`. Reproduce with
+`node tools/hard-negatives.mjs --family convergence` (about 6 minutes).
+
+**Tried.** Thirteen arms selecting negatives by the convergence signals the
+hypothesis actually names rather than by loudness: `w4_crowdRepetition`,
+`w4_topTokenShare`, `w4_crowdDiversity`, a combined spam score over the three,
+`w4_commandShare` + `w4_clipRequest` for giveaway and entry spam, and a mixed
+arm of half flat and half spam-selected.
+
+**Result: null.** Nothing beats flat on any metric on any channel set. On the 8
+deciding channels the best arms are indistinguishable from flat, and the
+`crowdRepetition` arms are slightly worse with intervals excluding zero.
+
+| arm | covered precision | delta vs flat | AP delta |
+| --- | --- | --- | --- |
+| flat | 0.106 [0.071, 0.153] | | |
+| top 50% topTokenShare | 0.105 | -0.000 [-0.019, 0.022] | -0.002 [-0.019, 0.013] |
+| top 10% topTokenShare | 0.106 | +0.000 [-0.025, 0.030] | -0.006 [-0.024, 0.009] |
+| top 25% command+clipRequest | 0.105 | -0.000 [-0.009, 0.009] | +0.001 [-0.000, 0.003] |
+| top 25% spam score | 0.093 | -0.012 [-0.035, 0.010] | -0.010 [-0.028, 0.002] |
+| top 25% crowdRepetition | 0.070 | -0.035 [-0.058, -0.019] | -0.016 [-0.038, -0.004] |
+| top 25% by rate (round 1) | 0.038 | -0.068 [-0.120, -0.031] | -0.023 [-0.051, -0.006] |
+
+**What it taught us — 1: the mechanism behind round 1 is confirmed.** Loudness
+selection cost 0.068 of covered precision and 0.165 of recall; convergence
+selection costs 0 to 0.035 and 0.01 to 0.08. Selecting negatives by the
+model's own strongest input is what did the damage in round 1, not hard
+negatives as such. That explains round 1 without rescuing the hypothesis.
+
+**What it taught us — 2: these really were different experiments.** Overlap
+measured over all 636,831 negatives at the top-25% cut, against a chance rate
+of about 0.25:
+
+| pair | P(B given A) | reading |
+| --- | --- | --- |
+| rate and topTokenShare | 0.239 | chance — a genuinely independent selection |
+| rate and spam score | 0.331 (chance 0.173) | mostly independent |
+| rate and crowdRepetition | 0.507 (chance 0.241) | twice chance, partly a loudness proxy |
+| rate and crowdDiversity | 0.540 | partly a loudness proxy |
+| crowdRepetition and crowdDiversity | 0.712 | nearly the same selection |
+
+So `topTokenShare` and the spam score tested something new and still found
+nothing.
+
+**What it taught us — 3: composition matters, not count.** The
+`command+clipRequest` arm scores like flat despite excluding 92% of negatives.
+Verified directly: 92.1% of negatives have both columns at exactly zero, and
+`w4_clipRequest` is nonzero in only 0.1% of rows, so that arm is effectively a
+near-random 40k subsample of active-chat negatives rather than a spam
+selection. A near-random subsample performing like the full flat fit says the
+negative *count* is not the binding constraint — which is the counterpart to
+round 1's finding that the *composition* is.
+
+**The quiet-negative floor: supported, not established.** Every fixed-budget
+arm across both rounds is at best equal to flat and usually worse, which points
+at the fit needing a floor of easy negatives. But the clean test has not been
+run: that is the hard pool stacked *on top of* the full flat set, not swapped
+into a fixed budget. The mixed arm recovers most of round 1's loss and is
+still not better than flat.
+
+**Spent?** Hard-negative *selection* is spent across both rounds — rate,
+repetition, token dominance, diversity, spam score and command spam all fail.
+Hard negative *addition*, at a larger budget, is untested and is the one
+remaining form of this idea.
+
+### A correction to the brief, caught by the agent
+
+The brief said low `w4_crowdDiversity` meant convergence. It is the opposite:
+`crowdDiversity = 1 - vocab/tokens` (src/features.mjs:224), so high means
+convergent, and `src/baselines.mjs` sums it with `crowdRepetition` as the
+convergence signal. The first run on that instruction selected silent rows —
+0.3% overlap with the repetition pool — and was discarded and redone. Two of
+the three briefs written for these experiments contained a factual error about
+the repo, and in both cases the agent caught it rather than the orchestrator.
 
 ## What the three nulls have in common
 
