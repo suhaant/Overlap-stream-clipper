@@ -319,3 +319,5 @@ separation with "substantially" overlapping distributions in the sports-audio
 study. The same study's frozen AST embeddings beat its vision model. Log-mel
 over 2-second clips is the cheap first step, and the VOD audio is already
 downloaded.
+
+- [ ] Experiments are queued in docs/EXPERIMENTS.md with a hypothesis and a success criterion each, and their verdicts land in docs/EXPERIMENT-LOG.md. Add to those two rather than re-deriving a plan here

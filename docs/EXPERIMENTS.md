@@ -169,3 +169,31 @@ files, and none needs anything the others produce. 2 is the highest-value
 single item but needs care about leakage, so it runs on its own. 5 is
 bookkeeping. 6 and 7 are the next genuinely new signal and both wait on the
 audio being somewhere it will survive.
+
+## Where the branches live
+
+Each experiment runs in its own git worktree so that two of them can never
+touch the same file, and so a null leaves no trace in `main`:
+
+| branch | worktree |
+| --- | --- |
+| `exp/hard-negatives` | `../hypecut-wt/hard-negatives` |
+| `exp/contiguous-sequence` | `../hypecut-wt/contiguous-sequence` |
+| `exp/refractory-ablation` | `../hypecut-wt/refractory-ablation` |
+
+`git worktree list` is the live answer; `git worktree remove <path>` cleans one
+up once its branch has been merged or abandoned.
+
+**A worktree starts without `data/`**, because `data/` is gitignored. Each one
+therefore has a real local `data/` directory holding symlinks back to the main
+checkout's inputs: `dataset-recent.jsonl`, `dataset.jsonl`, `clips`,
+`videos.json`, `live-windows.json`, `model.json`, `chat`, `frames`,
+`queue.jsonl`. Those are read-only — an experiment writes its results to a new
+filename, which lands as a real file in its own worktree.
+
+`videos.json` is the one that is easy to miss: without it `locateClip` returns
+nothing, every clip is silently dropped, and the census reports zero events on
+every channel rather than failing. If a worktree reports no events, that link
+is why.
+
+There are no npm dependencies, so a fresh worktree runs `npm test` immediately.
