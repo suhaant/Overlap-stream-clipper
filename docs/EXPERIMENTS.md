@@ -22,6 +22,50 @@ Do not compare these to the older 0.141 precision in FINDINGS.md. That was 20
 channels on the 118k-row November dataset with a looser channel bar. Different
 denominator, not a regression.
 
+## Before anything else: two defects in the measurement itself
+
+Both were found by experiments that were looking for something else, and both
+are verified directly against the dataset rather than taken on trust. Until
+they are settled, every absolute number in this file and in FINDINGS.md is
+wrong by a known factor. Comparisons between arms run through the same harness
+stay valid, which is why the nulls so far still stand.
+
+**1. The per-hour quota is computed from calendar span.** `labelChannels` sets
+`g.hours = (to - from) / 3_600_000`, the span between a channel's first and
+last row, and `evaluate` sets `k = perHour * hours`. For channels recorded in
+sessions weeks apart that inflates the quota 5.5x to 15x — ohnepixel spans
+291.2 hours and recorded 32.0. So "6 fires per hour" has been 40-90 fires per
+recorded hour. It also feeds `perBlock`, which decides which events
+`qualifyEvents` counts as scored, so the 8-channel set is partly derived from
+the inflated figure too. Under the inflated quota a 180s refractory reads as
+significantly better than 45s while recall nearly halves, so the quota can
+flip a verdict.
+
+**2. A seventh of the scored events cannot be hit by any scorer.** With the
+match window at `{ maxLeadSec: 45, graceSec: 5 }`, 106 of the 739 scored
+events on the deciding channels have no row in `[atMs - 45s, atMs + 5s]`.
+They sit in the recall denominator anyway, so the recall ceiling is about
+0.857 rather than 1.000. rumathra is the worst at 44% unreachable.
+
+Fixing either changes every number in FINDINGS.md, which is why neither is a
+patch to apply quietly. The honest options are to fix both and re-measure the
+baselines once, or to leave them and report every figure as "under the shipped
+harness". Not decided.
+
+## Also queued, from what the experiments turned up
+
+- **An event-level or block bootstrap** instead of the channel bootstrap. The
+  channel bootstrap is why the contiguous rerun was untestable: it needs
+  channels, and the filter leaves four. A bootstrap over events or over time
+  blocks would use all the rows.
+- **Find out why elajjaz, gotaga, rumathra and kyedae are sparse.** They
+  vanish entirely under a 120s contiguity filter. Recorder gaps, a data-build
+  issue, or a stale `data/live-windows.json` — nobody has looked, and it is
+  cheap to check.
+- **Convergence-selected hard negatives** — see the log entry for experiment 1.
+  Rate-selected negatives are spent; the copypasta and giveaway cases the
+  hypothesis actually names are untested.
+
 ## Rules that apply to every experiment here
 
 - **Leave-one-channel-out.** Fit per fold. Never score a channel the fit saw.
