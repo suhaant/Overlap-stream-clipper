@@ -344,3 +344,35 @@ test('session init is retried on a 5xx; a 4xx is final', async () => {
   await assert.rejects(mkPoster(bad).upload({ path: 'x', row: {} }), /403/);
   assert.equal(bad.calls.filter(c => c.url.includes('resumable')).length, 1);
 });
+
+test('a 403 about the account or grant stops the batch like a quota error', async () => {
+  const { q, mk } = setup();
+  const ids = [mk(1), mk(2), mk(3)];
+  ids.forEach(i => approve(i, undefined, q));
+  const g = fakeGoogle({ init: () => json({ error: { errors: [{ reason: 'insufficientPermissions' }] } }, 403) });
+  const poster = youtubePoster({ fetchImpl: g.fetchImpl, credentials: CREDS });
+  const res = await postApproved({ poster, queuePath: q, dryRun: false });
+  assert.equal(res.length, 1, 'a wrong scope fails every clip, so only one was tried');
+  assert.equal(readQueue(q).get(ids[1]).state, 'approved');
+});
+
+test('a 403 that is about one video does not stop the batch', async () => {
+  const { q, mk } = setup();
+  const ids = [mk(1), mk(2)];
+  ids.forEach(i => approve(i, undefined, q));
+  const g = fakeGoogle({ init: () => json({ error: { errors: [{ reason: 'invalidMetadata' }] } }, 403) });
+  const poster = youtubePoster({ fetchImpl: g.fetchImpl, credentials: CREDS });
+  const res = await postApproved({ poster, queuePath: q, dryRun: false });
+  assert.equal(res.length, 2);
+});
+
+test('accepted bytes with an unreadable answer are flagged maybe-live and stop the batch', async () => {
+  const { q, mk } = setup();
+  const ids = [mk(1), mk(2)];
+  ids.forEach(i => approve(i, undefined, q));
+  const g = fakeGoogle({ put: () => new Response('<html>not json', { status: 200 }) });
+  const poster = youtubePoster({ fetchImpl: g.fetchImpl, credentials: CREDS });
+  const res = await postApproved({ poster, queuePath: q, dryRun: false });
+  assert.equal(res.length, 1, 'a queue that may be out of step with the account must not keep uploading');
+  assert.match(readQueue(q).get(ids[0]).note, /MAY BE LIVE/);
+});

@@ -110,12 +110,16 @@ export function buildMetadata(row, { privacy = 'private' } = {}) {
   };
 }
 
+/** 403 reasons that describe the credentials or account, not one clip. */
+const ACCOUNT_REASONS = /^(insufficientPermissions|youtubeSignupRequired|accessNotConfigured|authError|forbidden)$/i;
+
 /** Error carrying whether retrying later could help, so the batch loop can decide. */
 class PostError extends Error {
-  constructor(message, { quota = false, auth = false } = {}) {
+  constructor(message, { quota = false, auth = false, maybeLive = false } = {}) {
     super(message);
     this.quota = quota;
     this.auth = auth;
+    this.maybeLive = maybeLive;
   }
 }
 
@@ -174,8 +178,13 @@ export function youtubePoster({
     // default quota is a few uploads, and the rest of a batch would burn
     // requests to learn the same thing.
     const quota = /quota|uploadLimit|rateLimit/i.test(reason);
+    // A 403 for the account or the grant (a refresh token minted without the
+    // upload scope, a Google account with no channel, the API not enabled on
+    // the project) fails every clip the same way, exactly like a 401. Without
+    // this the batch would try, and mark failed, every remaining approved clip.
+    const auth = res.status === 401 || ACCOUNT_REASONS.test(reason);
     return new PostError(`youtube ${what} failed: ${res.status}${reason ? ` ${reason}` : ''}`,
-      { quota, auth: res.status === 401 });
+      { quota, auth });
   }
 
   const transient = (res) => res.status >= 500 && res.status < 600;
@@ -262,8 +271,15 @@ export function youtubePoster({
       // sending the bearer token is harmless and some proxies require it.
       const put = await sendBytes(session, bytes);
       if (!put.ok) throw await fail(put, 'upload');
-      const json = await put.json();
-      if (!json.id) throw new PostError('youtube upload response had no video id');
+      // The bytes were accepted (put.ok), so from here a failure to read the
+      // answer does NOT mean there is no video. Saying so lets postApproved
+      // stop rather than mark the row failed and invite a second upload.
+      let json = null;
+      try { json = await put.json(); } catch { /* unreadable body */ }
+      if (!json?.id) {
+        throw new PostError('youtube accepted the upload but returned no video id: it MAY BE LIVE, ' +
+          'check Studio before re-approving', { maybeLive: true });
+      }
       return { id: json.id, url: `https://youtube.com/shorts/${json.id}` };
     },
   };
@@ -320,7 +336,9 @@ export async function postApproved({
       setState(row.id, 'failed', { note: e.message.slice(0, 200), platform: poster.platform }, queuePath);
       results.push({ id: row.id, status: 'failed', error: e.message, quota: !!e.quota });
       log(`failed ${row.id}: ${e.message}`);
-      if (e.quota || e.auth) break;   // every later clip would fail identically
+      // Quota and auth would fail every later clip identically; a maybe-live
+      // upload means the queue is no longer a trustworthy record of what exists.
+      if (e.quota || e.auth || e.maybeLive) break;
       continue;
     }
     try {
