@@ -86,10 +86,13 @@ function clamp(text, max) {
  * hook rather than from the tag: a long hook losing its tail is cosmetic, a
  * title that loses the tag is a Short that may not be filed as one.
  */
+const PRIVACIES = ['private', 'unlisted', 'public'];
+function assertPrivacy(privacy) {
+  if (!PRIVACIES.includes(privacy)) throw new Error(`unknown privacy: ${privacy}`);
+}
+
 export function buildMetadata(row, { privacy = 'private' } = {}) {
-  if (!['private', 'unlisted', 'public'].includes(privacy)) {
-    throw new Error(`unknown privacy: ${privacy}`);
-  }
+  assertPrivacy(privacy);
   const hook = (row.hook || 'chat erupted at this moment').replace(/\s+/g, ' ').trim();
   const title = `${clamp(hook, TITLE_MAX - SHORTS_TAG.length - 1)} ${SHORTS_TAG}`;
   const lines = [];
@@ -139,6 +142,10 @@ export function youtubePoster({
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   retries = 3,
 } = {}) {
+  // Checked here and not left to buildMetadata inside upload(): there it throws
+  // per clip, so a typo like `--privacy publc` would be caught by postApproved's
+  // per-clip handler and mark EVERY approved row `failed` before anyone noticed.
+  assertPrivacy(privacy);
   let token = null;   // { value, expiresAt }
 
   async function accessToken({ force = false } = {}) {
@@ -303,6 +310,9 @@ export async function postApproved({
   stat = fsStat, probe = probeVideo, log = () => {},
 } = {}) {
   if (!poster && !dryRun) throw new Error('postApproved needs a poster');
+  // NaN compares false against everything, so `length >= NaN` never stops the
+  // loop: a mistyped `--limit abc` would silently mean "no limit".
+  if (!(limit >= 0)) throw new Error(`limit must be a number >= 0, got ${limit}`);
   const results = [];
   for (const row of list({ state: 'approved' }, queuePath)) {
     if (results.filter(r => r.status !== 'skipped').length >= limit) break;

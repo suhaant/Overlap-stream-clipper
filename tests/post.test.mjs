@@ -376,3 +376,32 @@ test('accepted bytes with an unreadable answer are flagged maybe-live and stop t
   assert.equal(res.length, 1, 'a queue that may be out of step with the account must not keep uploading');
   assert.match(readQueue(q).get(ids[0]).note, /MAY BE LIVE/);
 });
+
+test('a misspelled privacy is refused before any clip is touched', async () => {
+  const { q, mk } = setup();
+  const a = mk(1), b = mk(2);
+  approve(a, undefined, q); approve(b, undefined, q);
+  // Constructing the poster must throw; if it waited for upload() the batch
+  // would mark both approved rows `failed` over one typo.
+  assert.throws(() => youtubePoster({ privacy: 'publc', credentials: CREDS }), /unknown privacy/);
+  assert.deepEqual([a, b].map(id => readQueue(q).get(id).state), ['approved', 'approved']);
+});
+
+test('a limit that is not a number is an error, not "no limit"', async () => {
+  const { q, mk } = setup();
+  approve(mk(1), undefined, q);
+  for (const bad of [NaN, -1, 'abc']) {
+    await assert.rejects(postApproved({ queuePath: q, dryRun: true, limit: bad }), /limit must be/);
+  }
+  // Zero is a valid way to say "send nothing".
+  assert.deepEqual(await postApproved({ queuePath: q, dryRun: true, limit: 0 }), []);
+});
+
+test('the CLI rejects --limit without a usable number and sends nothing', async () => {
+  const { spawnSync } = await import('node:child_process');
+  for (const argv of [['--limit'], ['--limit', 'abc'], ['--limit', '1.5'], ['--limit', '--yes']]) {
+    const r = spawnSync(process.execPath, ['tools/post.mjs', ...argv], { encoding: 'utf8' });
+    assert.equal(r.status, 1, argv.join(' '));
+    assert.match(r.stderr, /--limit needs a whole number/);
+  }
+});
