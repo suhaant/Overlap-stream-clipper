@@ -221,7 +221,9 @@ export function youtubePoster({
     const total = bytes.length;
     let start = 0;
     let res = null;
+    let thrown = null;
     for (let attempt = 0; ; attempt++) {
+      const last = attempt >= retries;
       try {
         res = await authed(session, {
           method: 'PUT',
@@ -232,24 +234,36 @@ export function youtubePoster({
           body: start === 0 ? bytes : bytes.subarray(start),
         });
         if (!transient(res)) return res;
+        thrown = null;
       } catch (e) {
-        if (attempt >= retries) throw e;
         res = null;
+        thrown = e;
       }
-      if (attempt >= retries) return res;
-      await sleep(1000 * 2 ** attempt);
-      let status;
+      if (!last) await sleep(1000 * 2 ** attempt);
+      // Asked after EVERY failed send, the last one included. The final PUT is
+      // as likely as any other to have landed with its response lost, and
+      // giving up without asking turned a finished upload into a `failed` row
+      // that a person would re-approve, which is a duplicate on the account.
+      let status = null;
       try {
         status = await authed(session, {
           method: 'PUT',
           headers: { 'content-length': '0', 'content-range': `bytes */${total}` },
         });
-      } catch { continue; }   // the next loop sends again from the same offset
-      if (status.status === 200 || status.status === 201) return status;
-      if (status.status === 308) {
+      } catch { /* unanswered: handled below */ }
+      if (status && (status.status === 200 || status.status === 201)) return status;
+      if (status && status.status === 308) {
         const m = /bytes=\d+-(\d+)/.exec(status.headers.get('range') ?? '');
         start = m ? Number(m[1]) + 1 : 0;
-      } else if (!transient(status)) return status;   // 404/410: session expired
+      } else if (status && !transient(status)) return status;   // 404/410: session expired
+      if (last) {
+        // The session itself says the bytes are incomplete: a plain failure.
+        if (status && status.status === 308) { if (res) return res; throw thrown; }
+        // Bytes went out, the answer was lost, and the session would not say
+        // whether they landed. That is not "failed": the video may exist.
+        throw new PostError('youtube upload sent its bytes but never got a definite answer: ' +
+          'it MAY BE LIVE, check Studio before re-approving', { maybeLive: true });
+      }
     }
   }
 

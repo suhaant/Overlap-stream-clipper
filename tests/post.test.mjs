@@ -405,3 +405,43 @@ test('the CLI rejects --limit without a usable number and sends nothing', async 
     assert.match(r.stderr, /--limit needs a whole number/);
   }
 });
+
+test('a lost response on the LAST send is still checked against the session, not reported as a failure', async () => {
+  // retries=1: send #1 throws, status says nothing received, send #2 also
+  // "throws" but had in fact completed. Giving up without asking would mark
+  // the row failed and invite a second upload of a video that already exists.
+  let sends = 0;
+  const g = fakeGoogle({
+    put: (n, init) => {
+      if (isStatusQuery({ init })) {
+        return sends < 2 ? new Response('', { status: 308 }) : json({ id: 'landed' });
+      }
+      sends++;
+      throw new TypeError('fetch failed');
+    },
+  });
+  const out = await mkPoster(g, { retries: 1 }).upload({ path: 'x', row: {} });
+  assert.equal(out.id, 'landed');
+});
+
+test('bytes sent, every answer lost, session silent: flagged maybe-live and the batch stops', async () => {
+  const { q, mk } = setup();
+  const ids = [mk(1), mk(2)];
+  ids.forEach(i => approve(i, undefined, q));
+  const g = fakeGoogle({ put: () => { throw new TypeError('fetch failed'); } });
+  const poster = mkPoster(g, { retries: 1 });
+  const res = await postApproved({ poster, queuePath: q, dryRun: false });
+  assert.equal(res.length, 1, 'the second clip must not be tried against an account in an unknown state');
+  assert.match(readQueue(q).get(ids[0]).note, /MAY BE LIVE/);
+  assert.equal(readQueue(q).get(ids[1]).state, 'approved');
+});
+
+test('persistent 5xx where the session confirms nothing landed stays an ordinary failure', async () => {
+  const { q, mk } = setup();
+  const ids = [mk(1), mk(2)];
+  ids.forEach(i => approve(i, undefined, q));
+  const g = fakeGoogle({ put: (n, init) => (isStatusQuery({ init }) ? new Response('', { status: 308 }) : new Response('', { status: 502 })) });
+  const res = await postApproved({ poster: mkPoster(g, { retries: 1 }), queuePath: q, dryRun: false });
+  assert.equal(res.length, 2, 'a confirmed non-upload is that clip\'s problem, so the batch carries on');
+  assert.doesNotMatch(readQueue(q).get(ids[0]).note, /MAY BE LIVE/);
+});
