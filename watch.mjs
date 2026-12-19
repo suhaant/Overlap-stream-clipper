@@ -17,6 +17,7 @@ import { loadModel, scorerFor } from './src/score.mjs';
 import { ClipDeduper } from './src/dedupe.mjs';
 import { ScoreTrace } from './src/scoretrace.mjs';
 import { enqueue } from './src/queue.mjs';
+import { loadChannelConfig, layoutFor, maxBytesFor, diskBudget } from './src/channelconfig.mjs';
 import { buildRow } from './src/windowrow.mjs';
 import { measureSupply, targetFor } from './src/supply.mjs';
 import {
@@ -142,9 +143,20 @@ async function gameFor(ch) {
  * pixels in a reaction clip. 0 keeps the left edge, 1 the right, 0.5 centres.
  * Measured per channel; a sensible default is centre.
  */
-const CHANNEL_LAYOUT = {
-  stableronaldo: { cropAnchorX: 0.12 },   // facecam bottom-left
-};
+const CHANNEL_CONFIG = loadChannelConfig('data/channel-config.json', {
+  // Overridable per channel in data/channel-config.json (validated; see src/channelconfig.mjs).
+  defaults: { stableronaldo: { layout: { cropAnchorX: 0.12 } } },   // facecam bottom-left
+});
+const DEFAULT_BUFFER_BYTES = 1.5e9;
+{
+  // Every buffer is capped alone, so only the sum says whether N channels fit.
+  const b = diskBudget(channels, CHANNEL_CONFIG, { defaultMaxBytes: DEFAULT_BUFFER_BYTES });
+  const gb = (n) => (n / 1e9).toFixed(1);
+  if (b.ok === false) {
+    console.log(`!! buffers may need ${gb(b.needed)} GB but only ${gb(b.free)} GB is free; ` +
+      'lower maxBytes in data/channel-config.json or watch fewer channels');
+  } else if (b.ok === null) console.log('(could not read free disk space; buffer budget unchecked)');
+}
 
 mkdirSync('clips', { recursive: true });
 const made = [];
@@ -165,7 +177,7 @@ const runs = [];
 for (const ch of channels) {
   let buffer;
   try {
-    buffer = new StreamBuffer(ch, { dir: `buffer/${ch}` }).start();
+    buffer = new StreamBuffer(ch, { dir: `buffer/${ch}`, maxBytes: maxBytesFor(CHANNEL_CONFIG, ch, DEFAULT_BUFFER_BYTES) }).start();
     console.log(`[${ch}] recording buffer + watching chat`);
     /**
      * Say it out loud when the recorder stops.
@@ -389,7 +401,7 @@ for (const ch of channels) {
           hook, cues,
           chatLines: lines.slice(0, 2),
           tmpDir: 'clips/.captions',
-          ...(CHANNEL_LAYOUT[ch] || {}),
+          ...layoutFor(CHANNEL_CONFIG, ch),
         });
         const why = USE_MODEL ? `p=${spike.modelScore}` : `z=${spike.peakZ}`;
         made.push({

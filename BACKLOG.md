@@ -15,7 +15,7 @@ Tick items off, and add new ones as they surface.
 - [x] Buffer has no disk ceiling — add a byte cap alongside `retainSec`, and a test
 - [x] Detect and drop duplicate clips when one moment opens two spikes across the refractory boundary (src/dedupe.mjs, first-wins; see follow-up below)
 - [ ] `stream.online` / `stream.offline` handling: a chat socket connects happily to an offline channel and sits silent, so liveness must not be inferred from a successful join
-- [ ] Pass `maxBytes` from the per-channel config once the config-file item lands; budget `maxBytes x channels` against free disk at startup
+- [x] `maxBytes` is read per channel from `data/channel-config.json` and `watch.mjs` warns at startup when the sum of the caps exceeds 80% of free disk (src/channelconfig.mjs, tests/channelconfig.test.mjs). Unrun against a live watch: the wiring is syntax-checked only
 - [x] Reconnect hardening: the backoff schedule is driven through forced disconnects in tests/chat-reconnect.test.mjs (doubling, the 30s cap, reset on a successful open, and no reconnect after `close()`). Time is mocked, so nothing sleeps. Verified to have teeth: raising the cap, flattening the doubling to linear, and dropping the reset each fail the suite. Still unexercised against a real Twitch disconnect -- these drive a fake socket
 - [ ] Commit replay fixtures so the detector tests run without live data
 
@@ -68,7 +68,7 @@ Tick items off, and add new ones as they surface.
 
 ## Platform
 - [ ] Migrate chat from undocumented `justinfan` IRC to EventSub `channel.chat.message`
-- [ ] Config file for per-channel layout and thresholds, replacing hardcoded maps
+- [x] Per-channel layout (`cropAnchorX` etc.) now comes from `data/channel-config.json`, validated, with the old hardcoded stableronaldo crop as the default. Thresholds are NOT in it yet -- only layout and maxBytes
 - [x] CI: run the test suite on push (.github/workflows/test.yml)
 - [ ] Review dashboard for detected moments
 

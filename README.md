@@ -302,7 +302,7 @@ measured and ported back:
 | --------- | ----- | --- |
 | `videoScale` | `1.63` | video is 163% of canvas **width**, overflowing so the sides crop. At 1.0 most of the frame is wasted blur. |
 | `videoOffsetY` | `0.125` | pushes the video down an eighth of the canvas, clearing a band for the headline instead of colliding with it. |
-| `cropAnchorX` | per channel | which side survives the crop. A facecam in a bottom corner is the most valuable pixels in a reaction clip, and a centred crop throws it away. `stableronaldo` is bottom-left, so `0.12`. |
+| `cropAnchorX` | per channel | which side survives the crop. A facecam in a bottom corner is the most valuable pixels in a reaction clip, and a centred crop throws it away. `stableronaldo` is bottom-left, so `0.12`. Set per channel in `data/channel-config.json` (`{"<login>": {"layout": {"cropAnchorX": 0.2}, "maxBytes": 2e9}}`); bad values are refused at startup. |
 
 The headline is a short statement of what happened, not a label — `CHAT LOST IT AT THIS GTA 6
 MOMENT`, not `CHAT LOST IT`. `layoutHeadline` wraps it and shrinks the font to fit the band.
