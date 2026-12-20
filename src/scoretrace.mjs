@@ -113,3 +113,32 @@ export function peakBetween(trace, from, to) {
   }
   return best;
 }
+
+/**
+ * For each moment a run did not fire on, what the model thought of it.
+ *
+ * This is the question the trace was kept to answer, and the three answers
+ * mean different things to fix:
+ *
+ *   'unseen' -- no scored tick in the window: a lull (too little chat to
+ *               score) or a raid mute. The model had no opinion to be wrong
+ *               about.
+ *   'below'  -- scored, but under the threshold. The model saw the moment and
+ *               ranked it low; that is a detection miss.
+ *   'above'  -- scored at or over the threshold and still no fire. The state
+ *               machine swallowed it: refractory, an earlier armed window, or
+ *               the settle delay. That is a budget miss, and lowering the
+ *               threshold would not help.
+ *
+ * `windowMs` is symmetric and should be the same tolerance the fires were
+ * matched with, or "missed" here and "missed" in check-fires disagree about
+ * which moments exist. `threshold` is the live one: the trace does not store
+ * it, because an auto-calibrating run moves it.
+ */
+export function explainMisses(trace, events, threshold, windowMs) {
+  return events.map((e) => {
+    const peak = peakBetween(trace, e.atMs - windowMs, e.atMs + windowMs);
+    const verdict = peak === null ? 'unseen' : peak.score >= threshold ? 'above' : 'below';
+    return { event: e, peak, verdict };
+  });
+}

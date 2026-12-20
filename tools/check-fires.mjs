@@ -19,7 +19,8 @@
  */
 import { loadEnv } from '../src/env.mjs';
 loadEnv();
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
+import { ScoreTrace, explainMisses } from '../src/scoretrace.mjs';
 import { resolveChannels, getClips, getVideos } from '../src/twitch-endpoints.mjs';
 import { renderedFires } from '../src/dedupe.mjs';
 import { locateClip, clusterPresses } from '../src/align.mjs';
@@ -31,7 +32,12 @@ const PAD_BEFORE_MS = 10 * 60_000;
 const PAD_AFTER_MS = 60 * 60_000;
 
 const path = process.argv[2];
-if (!path) { console.error('usage: node tools/check-fires.mjs <live-compare-*.json>'); process.exit(1); }
+if (!path) { console.error('usage: node tools/check-fires.mjs <live-*.json> [--threshold <live threshold>]'); process.exit(1); }
+const thrIdx = process.argv.indexOf('--threshold');
+const liveThreshold = thrIdx > 0 ? Number(process.argv[thrIdx + 1]) : null;
+if (thrIdx > 0 && !Number.isFinite(liveThreshold)) {
+  console.error('--threshold needs a number'); process.exit(1);
+}
 const run = JSON.parse(readFileSync(path, 'utf8'));
 
 const userId = (await resolveChannels([run.channel])).get(run.channel);
@@ -120,5 +126,30 @@ if (missed.length) {
   console.log(`${missed.length} real moments nothing fired on:`);
   for (const e of missed.sort((a, b) => b.presses - a.presses)) {
     console.log(`  [${rel(e.atMs)}] ${e.presses} press${e.presses > 1 ? 'es' : ''}, ${e.totalViews} views`);
+  }
+}
+
+// watch.mjs writes the per-tick scores beside the fire list. With them, each
+// missed moment can be told apart: never scored, scored low, or scored high
+// and swallowed by the state machine. See explainMisses for why they differ.
+const tracePath = path.replace(/\.json$/, '.scores.json');
+if (missed.length && existsSync(tracePath)) {
+  const trace = ScoreTrace.from(JSON.parse(readFileSync(tracePath, 'utf8')));
+  console.log(`\nwhat the model scored on each miss (${tracePath}):`);
+  if (liveThreshold === null) {
+    console.log('  no --threshold given: showing peaks only, not whether they cleared the bar');
+    for (const e of missed) {
+      const [m] = explainMisses(trace, [e], Infinity, TOLERANCE_MS);
+      console.log(`  [${rel(e.atMs)}] peak ${m.peak ? m.peak.score.toFixed(3) : 'none (never scored)'}`);
+    }
+  } else {
+    const counts = { unseen: 0, below: 0, above: 0 };
+    for (const m of explainMisses(trace, missed, liveThreshold, TOLERANCE_MS)) {
+      counts[m.verdict]++;
+      console.log(`  [${rel(m.event.atMs)}] ${m.verdict.padEnd(6)} ` +
+        (m.peak ? `peak ${m.peak.score.toFixed(3)}` : 'never scored'));
+    }
+    console.log(`  ${counts.below} scored below ${liveThreshold}, ${counts.above} cleared it but did not fire, ` +
+      `${counts.unseen} never scored (lull or raid mute)`);
   }
 }

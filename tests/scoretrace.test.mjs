@@ -85,3 +85,27 @@ test('replay of a hundred thousand ticks does not spread an array into a call', 
   assert.equal(replayTrace(tr, 0.5).length, 0);
   assert.equal(peakBetween(tr, 0, 1e12).score, 0.01);
 });
+
+import { explainMisses } from '../src/scoretrace.mjs';
+
+test('explainMisses separates a lull, a low score and a swallowed fire', () => {
+  const tr = new ScoreTrace({ channel: 'x', startedAt: 0, tickMs: 1000 });
+  for (let t = 0; t <= 300_000; t += 1000) {
+    // 60s: a lull. 150s: scored 0.2. 240s: scored 0.9 -- over a 0.5 threshold.
+    if (t >= 55_000 && t <= 65_000) tr.push(t, null);
+    else if (Math.abs(t - 150_000) < 2000) tr.push(t, 0.2);
+    else if (Math.abs(t - 240_000) < 2000) tr.push(t, 0.9);
+    else tr.push(t, 0.05);
+  }
+  const out = explainMisses(tr, [{ atMs: 60_000 }, { atMs: 150_000 }, { atMs: 240_000 }], 0.5, 3000);
+  assert.deepEqual(out.map(o => o.verdict), ['unseen', 'below', 'above']);
+  assert.equal(out[1].peak.score, 0.2);
+  assert.equal(out[2].peak.score, 0.9);
+});
+
+test('explainMisses reads only the window it was given', () => {
+  const tr = new ScoreTrace({});
+  tr.push(0, 0.99); tr.push(100_000, 0.1);
+  const [o] = explainMisses(tr, [{ atMs: 100_000 }], 0.5, 5000);
+  assert.equal(o.verdict, 'below', 'the 0.99 is 100s away and must not count');
+});
