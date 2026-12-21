@@ -64,3 +64,27 @@ test('listFrames reads channel/day/file and skips junk; applyPrune counts failur
   });
   assert.deepEqual(r, { removed: 1, failed: 1 });
 });
+
+test('a channel whose labels stop early keeps its later frames, whatever other channels reached', () => {
+  // Global horizon would be T+1e6s (channel b); channel a's rows end at +100s.
+  const through = new Map([['a', T + 100_000], ['b', T + 1_000_000_000]]);
+  const { keep, drop } = planPrune([fr('a', 50), fr('a', 5000), fr('b', 5000)], [],
+    { ...opts, labelledThrough: through });
+  assert.deepEqual(keep.map(f => `${f.ch}:${(f.t - T) / 1000}:${f.why}`), ['a:5000:unlabelled']);
+  assert.equal(drop.length, 2);
+});
+
+test('a channel with no known horizon is never pruned', () => {
+  const { keep, drop } = planPrune([fr('z', 1)], [], { ...opts, labelledThrough: new Map() });
+  assert.equal(drop.length, 0);
+  assert.equal(keep[0].why, 'unlabelled');
+});
+
+test('the label horizon is compared on broadcast time: lagMs of the newest frames stay', () => {
+  // Frame at +105s was written 10s after the instant it shows (+95s), and +95s
+  // is inside labelled time; frame at +115s shows +105s, past the horizon.
+  const { keep, drop } = planPrune([fr('a', 105), fr('a', 115)], [],
+    { ...opts, lagMs: 10_000, labelledThrough: T + 100_000 });
+  assert.deepEqual(drop.map(f => (f.t - T) / 1000), [105]);
+  assert.deepEqual(keep.map(f => (f.t - T) / 1000), [115]);
+});

@@ -22,6 +22,16 @@ import { parseDayDir, parseFrameTime } from './frames.mjs';
  *    a second run keeps the same frames. A random sample re-drawn on each run
  *    would slowly erode every negative that was meant to stay.
  *
+ * `labelledThrough` is a number, or a Map of channel -> last labelled instant.
+ * Per channel is the one that is safe: the dataset's global last row belongs to
+ * whichever channel was recorded latest, and a channel whose rows stopped
+ * earlier has frames after that point with no label at all. Under a single
+ * global horizon those frames read as negatives and 95% of them were deleted.
+ * A channel absent from the Map has no horizon and so nothing is dropped.
+ * The horizon is on broadcast time, so a frame is compared at `t - lagMs`:
+ * without that, the last `lagMs` of frames, whose labels have not landed, are
+ * judged against the wrong side of it.
+ *
  * `lagMs` has the same meaning, and the same unmeasured-constant caveat, as in
  * framesFor: it shifts the keep window and must be the value used to join.
  */
@@ -64,11 +74,14 @@ export function planPrune(frames, positives, {
     return false;
   };
 
+  const horizon = (ch) => labelledThrough instanceof Map
+    ? (labelledThrough.get(ch) ?? -Infinity) : labelledThrough;
+
   const keep = [], drop = [];
   const stats = { positive: 0, negative: 0, unlabelled: 0, dropped: 0 };
   for (const f of frames) {
     let why = null;
-    if (f.t > labelledThrough) { why = 'unlabelled'; stats.unlabelled++; }
+    if (f.t - lagMs > horizon(f.ch)) { why = 'unlabelled'; stats.unlabelled++; }
     else if (inWindow(f.ch, f.t)) { why = 'positive'; stats.positive++; }
     else if (hash01(`${f.ch}:${f.t}`) < negativeRate) { why = 'negative'; stats.negative++; }
     if (why) keep.push({ ...f, why }); else { drop.push(f); stats.dropped++; }

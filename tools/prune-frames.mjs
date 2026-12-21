@@ -10,7 +10,7 @@
  * and cannot be re-captured, so the destructive path must be typed on purpose.
  *
  * Only channels that survive labelChannels (>=1 qualified event in range) are
- * touched, and only frames no newer than the last dataset row: a frame past
+ * touched, and only frames no newer than that channel's last dataset row: a frame past
  * that point has no label yet, which is not the same as having a negative one.
  * Pass the same --lag you join with; it is unmeasured (see measure-lag).
  */
@@ -32,8 +32,10 @@ const { usable, channels } = labelChannels(rows, { clipDir: flag('clips', 'data/
 const positives = channels.flatMap(c => usable[c].rows.filter(r => r.y === 1).map(r => ({ ch: r.ch, t: r.t })));
 // A loop, not Math.max(...rows.map(...)): 665k timestamps as call arguments
 // throws RangeError, and this runs over every row, not one channel's.
-let labelledThrough = -Infinity;
-for (const r of rows) if (r.t > labelledThrough) labelledThrough = r.t;
+// Per channel: the global last row belongs to the channel recorded latest, and
+// another channel's later frames have no label rather than a negative one.
+const labelledThrough = new Map();
+for (const r of rows) if (r.t > (labelledThrough.get(r.ch) ?? -Infinity)) labelledThrough.set(r.ch, r.t);
 const frames = listFrames(DIR).filter(f => usable[f.ch]);
 
 const { drop, stats } = planPrune(frames, positives, {
