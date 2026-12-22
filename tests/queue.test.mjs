@@ -73,6 +73,21 @@ test('a half-written tail does not lose the records before it', () => withQueue(
   assert.equal(q.get(id).state, 'pending');
 }));
 
+test('a record appended after a torn tail is not glued onto it', () => withQueue((p) => {
+  // A crash leaves the file ending mid-record with no newline. The next
+  // append used to land on that same line, so the torn fragment and the new,
+  // valid record parsed as one broken line and BOTH were lost -- an approval
+  // made after a crash silently vanished.
+  const { id } = enqueue(candidate(), p);
+  appendFileSync(p, '{"type":"add","id":"trunc');
+  approve(id, 'after the crash', p);
+  const fresh = enqueue(candidate({ peakAt: 1_700_000_090_000 }), p);
+  const q = readQueue(p);
+  assert.equal(q.get(id).state, 'approved');
+  assert.equal(q.get(id).note, 'after the crash');
+  assert.ok(q.has(fresh.id), 'a candidate enqueued after the torn line survives');
+}));
+
 test('list filters by state and channel, oldest first', () => withQueue((p) => {
   const a = enqueue(candidate({ peakAt: 1000 }), p);
   enqueue(candidate({ peakAt: 2000, channel: 'kyedae' }), p);

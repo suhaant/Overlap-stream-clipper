@@ -44,6 +44,7 @@ Tick items off, and add new ones as they surface.
 - [ ] Giveaway/keyword-spam detection: "ps5", "XBOX", "Hi Lacy" convergence is entry spam, not reaction
 
 ## Posting
+- [x] The queue file could lose a record after a crash: a torn last line (no newline) had the next append glued onto it, and both parsed as one broken line and were dropped, so an approval made after a crash vanished. `append` now starts a fresh line when the file does not end in one (src/queue.mjs, tests/queue.test.mjs; the test fails on the old code). Same shape exists in the recorder (`createWriteStream` flags `a` in src/recorder.mjs) and `data/vetoed.jsonl`, but there it costs one extra chat row or veto record, not an approval, so left alone
 - [x] Posting stage: `src/post.mjs` + `npm run post`. YouTube Shorts via resumable upload, approved-only, private by default, dry-run by default, stops on quota, tested against a fake (tests/post.test.mjs)
 - [x] Post failures that are about the account stop the batch, and an accepted upload with an unreadable reply is flagged `MAY BE LIVE` and stops it too (src/post.mjs, tested). The 403 reason list (`ACCOUNT_REASONS`) is from Google's documented error reasons, not observed: check it on the first live run
 - [x] `npm run post` argument safety: a misspelled `--privacy` used to mark every approved clip `failed` (the throw sat inside the per-clip handler), and `--limit abc` / a bare `--limit` meant no limit at all (`n >= NaN` is false). Both now refuse before touching the queue (src/post.mjs, tools/post.mjs, tested incl. the CLI)

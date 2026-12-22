@@ -22,7 +22,7 @@
  * is the feedback loop this project does not otherwise have, since the clip
  * button says what viewers wanted and nothing says what the operator wanted.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export const QUEUE_PATH = 'data/queue.jsonl';
@@ -31,9 +31,26 @@ export const QUEUE_PATH = 'data/queue.jsonl';
 export const STATES = ['pending', 'approved', 'rejected', 'posted', 'failed'];
 const TERMINAL = new Set(['posted']);
 
+/** True when the file is non-empty and its last byte is not a newline, i.e. a writer died mid-record. */
+const endsMidRecord = (path) => {
+  if (!existsSync(path)) return false;
+  const fd = openSync(path, 'r');
+  try {
+    const { size } = fstatSync(fd);
+    if (size === 0) return false;
+    const b = Buffer.alloc(1);
+    readSync(fd, b, 0, 1, size - 1);
+    return b[0] !== 0x0a;
+  } finally { closeSync(fd); }
+};
+
 const append = (path, row) => {
   mkdirSync(dirname(path), { recursive: true });
-  appendFileSync(path, JSON.stringify(row) + '\n');
+  // Without this a new record lands on the torn line's tail, the two parse as
+  // one broken line, and readQueue drops BOTH: an approval made after a crash
+  // would vanish, which on this queue means a clip nobody can post.
+  const lead = endsMidRecord(path) ? '\n' : '';
+  appendFileSync(path, lead + JSON.stringify(row) + '\n');
 };
 
 /**
