@@ -943,3 +943,32 @@ test('with no priority the order is channels.json order, as before', () => {
   assert.deepEqual(f.poll(), ['x', 'y']);
   f.stop();
 });
+
+// TZ is switched at runtime: Node re-reads it on assignment, so the DST days of
+// a zone that has them can be exercised wherever the suite runs.
+function inZone(tz, fn) {
+  const prev = process.env.TZ;
+  process.env.TZ = tz;
+  try { fn(); } finally { if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev; }
+}
+
+test('parseFrameTime reads the wall clock on DST days, not midnight plus elapsed seconds', () => {
+  inZone('America/New_York', () => {
+    // Spring forward 2027-03-14 and fall back 2027-11-07: the old sum was
+    // +1h and -1h off for every frame after the transition.
+    assert.equal(parseFrameTime('20270314', 'f_143022.jpg'), new Date(2027, 2, 14, 14, 30, 22).getTime());
+    assert.equal(parseFrameTime('20271107', 'f_143022.jpg'), new Date(2027, 10, 7, 14, 30, 22).getTime());
+  });
+  inZone('Europe/Berlin', () => {
+    assert.equal(parseFrameTime('20270328', 'f_190000.jpg'), new Date(2027, 2, 28, 19, 0, 0).getTime());
+  });
+});
+
+test('framesFor finds a frame written after the DST transition on its own day', () => {
+  inZone('America/New_York', () => {
+    const t0 = new Date(2027, 2, 14, 14, 30, 0).getTime();
+    const dir = frameTree('a', [t0 - 5000, t0, t0 + 5000]);
+    const got = framesFor('a', t0, { dir, beforeMs: 10_000, afterMs: 10_000 });
+    assert.deepEqual(got.map(f => (f.t - t0) / 1000), [-5, 0, 5]);
+  });
+});

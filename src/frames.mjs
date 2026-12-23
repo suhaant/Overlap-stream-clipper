@@ -159,11 +159,20 @@ export function parseDayDir(name) {
 
 /** `f_143022.jpg` in day `20261204` -> that second, as ms. */
 export function parseFrameTime(day, file) {
-  const base = parseDayDir(day);
+  const d = /^(\d{4})(\d{2})(\d{2})$/.exec(day);
   const m = /^f_(\d{2})(\d{2})(\d{2})\.jpg$/.exec(file);
-  if (base === null || !m) return null;
+  if (!d || !m) return null;
+  const [, Y, M, D] = d.map(Number);
   const [, h, mi, s] = m.map(Number);
-  return base + ((h * 60 + mi) * 60 + s) * 1000;
+  // Built from wall-clock fields, NOT as local midnight + elapsed seconds. The
+  // filename is the wall clock the sampler read, and on a DST day that clock
+  // and "seconds since midnight" disagree by an hour for every frame after the
+  // transition: the sum put them 3,600,000 ms off in both directions, which
+  // framesFor, prune-frames and measure-lag would all have inherited as a
+  // constant offset -- the kind a model fits and no metric flags. (On the
+  // repeated hour of a fall-back day the name is ambiguous; Date takes the
+  // first, and nothing in the filename can say better.)
+  return new Date(Y, M - 1, D, h, mi, s).getTime();
 }
 
 export const dayDirName = (ms) => {
