@@ -266,6 +266,11 @@ Only `approved` rows are ever uploaded, and uploads are private unless
 The protocol is tested against a fake (`tests/post.test.mjs`); it has **not** been run
 against the real API, since no credentials existed where it was written.
 
+`npm run review-stats` reads the queue back: how much of what the detector made the
+operator kept, by channel, source and day, with a 95% interval and no rate for a
+group under 25 decisions. It is approval of rendered clips, not precision against
+viewers, and only the first decision on a clip counts.
+
 #### Getting those three values, once
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project.

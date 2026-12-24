@@ -32,6 +32,7 @@
     "audio-probe": "node tools/audio-probe.mjs",
     "queue": "node tools/queue.mjs",
     "post": "node tools/post.mjs",
+    "review-stats": "node tools/review-stats.mjs",
     "live-now": "node tools/live-now.mjs",
     "recall-by-strength": "node tools/recall-by-strength.mjs",
     "ml-diagnose": "node tools/ml-diagnose.mjs",
