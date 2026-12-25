@@ -103,3 +103,32 @@ test('end to end against a real queue file, via the CLI', () => {
     assert.throws(() => execFileSync('node', [new URL('../tools/review-stats.mjs', import.meta.url).pathname, '--min', 'abc'], { cwd: dir, stdio: 'pipe' }));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('byModel keeps weights apart, and does not fold unrecorded rows into the current model', () => {
+  const rows = [
+    row('a', [['approved', 1_060_000]], { model: 'f@old', threshold: 0.2 }),
+    row('a', [['rejected', 1_060_000]], { model: 'f@old', threshold: 0.2 }),
+    row('a', [['approved', 1_060_000]], { model: 'f@new', threshold: 0.3 }),
+    row('a', [['approved', 1_060_000]], { source: 'heuristic' }),
+    row('a', [['rejected', 1_060_000]], { source: 'model' }),
+  ];
+  const s = reviewStats(rows, { minEvents: 1 });
+  assert.deepEqual(Object.keys(s.byModel).sort(), ['f@new', 'f@old', 'heuristic', 'unknown']);
+  assert.equal(s.byModel['f@old'].decided, 2);
+  assert.equal(s.byModel['f@old'].approved, 1);
+  assert.equal(s.byModel.unknown.rejected, 1, 'a model-source row queued before provenance was recorded');
+});
+
+test('enqueue persists model and threshold, and the CLI prints a by-model group', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-'));
+  try {
+    const p = join(dir, 'data', 'queue.jsonl');
+    const a = enqueue({ channel: 'x', peakAt: 1, source: 'model', model: 'f@t', threshold: 0.31 }, p);
+    approve(a.id, undefined, p);
+    const stored = readQueue(p).get(a.id);
+    assert.equal(stored.model, 'f@t');
+    assert.equal(stored.threshold, 0.31);
+    const out = execFileSync('node', [new URL('../tools/review-stats.mjs', import.meta.url).pathname, '--min', '1'], { cwd: dir, encoding: 'utf8' });
+    assert.match(out, /by model\n\s+f@t/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

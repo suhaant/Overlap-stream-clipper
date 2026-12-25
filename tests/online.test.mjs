@@ -269,3 +269,14 @@ test('a model trained before a knob changed does not pin the old value', () => {
 test('a stored calibration with no rate falls back to the current default', () => {
   assert.equal(calibrationFor({}).firesPerHour, CALIBRATION.firesPerHour);
 });
+
+test('toCandidate carries the threshold and model it fired under, null when not given', () => {
+  const fired = { t: 1_700_000_050_000, score: 0.9, decidedAt: 1_700_000_055_000 };
+  const c = toCandidate(fired, { threshold: 0.123456789, model: 'm@t' });
+  assert.equal(c.threshold, 0.1235);
+  assert.equal(c.model, 'm@t');
+  const bare = toCandidate(fired);
+  assert.equal(bare.threshold, null);
+  assert.equal(bare.model, null);
+  assert.equal(toCandidate(fired, { threshold: NaN }).threshold, null, 'a non-finite threshold is not recorded as a number');
+});

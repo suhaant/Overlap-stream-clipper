@@ -269,7 +269,7 @@ against the real API, since no credentials existed where it was written.
 `npm run review-stats` reads the queue back: how much of what the detector made the
 operator kept, by channel, source and day, with a 95% interval and no rate for a
 group under 25 decisions. It is approval of rendered clips, not precision against
-viewers, and only the first decision on a clip counts.
+viewers, and only the first decision on a clip counts. Rows from `watch.mjs --model` also record the model file's identity and the threshold in force, so a retrain or a threshold change can be told apart from a change of operator mood (`by model`).
 
 #### Getting those three values, once
 

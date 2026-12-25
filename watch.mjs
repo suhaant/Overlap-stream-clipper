@@ -13,7 +13,7 @@ import {
 } from './src/audio.mjs';
 import { measureMotion, vetoVerdict } from './src/veto.mjs';
 import { OnlineDetector, toCandidate, calibrationFor } from './src/online.mjs';
-import { loadModel, scorerFor } from './src/score.mjs';
+import { loadModel, scorerFor, modelId } from './src/score.mjs';
 import { ClipDeduper } from './src/dedupe.mjs';
 import { ScoreTrace } from './src/scoretrace.mjs';
 import { enqueue } from './src/queue.mjs';
@@ -46,7 +46,7 @@ const runFor = Number(argv[1] || 420);
  */
 const USE_MODEL = process.argv.includes('--model');
 
-let scoreRow = null, fireThreshold = null, autoCalibrate = null;
+let scoreRow = null, fireThreshold = null, autoCalibrate = null, MODEL_ID = null;
 if (USE_MODEL) {
   let model;
   try {
@@ -56,6 +56,7 @@ if (USE_MODEL) {
     process.exit(1);
   }
   scoreRow = scorerFor(model);
+  MODEL_ID = modelId(model);
   fireThreshold = model.online?.threshold;
   autoCalibrate = calibrationFor(model.online?.autoCalibrate);
   if (!Number.isFinite(fireThreshold)) {
@@ -433,6 +434,8 @@ for (const ch of channels) {
             audioWhy: heard.measured ? null : (heard.reason ?? 'baseline not ready'),
             chatLines: lines.slice(0, 4),
             source: USE_MODEL ? 'model' : 'heuristic',
+            // Null on the heuristic path: it has neither.
+            model: spike.model ?? null, threshold: spike.threshold ?? null,
             durationMs: spike.durationMs,
             clipStartAt: spike.clipStartAt, clipEndAt: spike.clipEndAt,
           });
@@ -502,7 +505,9 @@ for (const ch of channels) {
           `(from ${det.history.length} of its own scores)`);
       }
       if (!fired) return;
-      const cand = toCandidate(fired);
+      // det.threshold is the one in force NOW, after any per-channel
+      // re-solve, not the cold-start value the model file carries.
+      const cand = toCandidate(fired, { threshold: det.threshold, model: MODEL_ID });
       const window = recent.filter(x => x.t >= cand.onsetAt - 2000 && x.t <= cand.peakAt + 5000);
       onMoment(cand, window,
         `model ${cand.modelScore} · decided ${(cand.decisionLagMs / 1000).toFixed(1)}s after the peak`,

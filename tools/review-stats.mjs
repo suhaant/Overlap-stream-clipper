@@ -31,7 +31,7 @@ const line = (name, g) => {
 if (!s.pooled.decided) { console.log(`no decisions yet (${s.pending} pending)`); process.exit(0); }
 console.log('approval is operator taste on rendered clips, not precision against viewers\n');
 console.log(line('all', s.pooled));
-for (const [title, g] of [['by channel', s.byChannel], ['by source', s.bySource], ['by day decided (UTC)', s.byDay]]) {
+for (const [title, g] of [['by channel', s.byChannel], ['by source', s.bySource], ['by model', s.byModel], ['by day decided (UTC)', s.byDay]]) {
   console.log(`\n${title}`);
   for (const [k, v] of Object.entries(g)) console.log(line(k, v));
 }

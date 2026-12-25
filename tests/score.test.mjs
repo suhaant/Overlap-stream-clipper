@@ -87,3 +87,12 @@ test('a real trained artifact round-trips through loadModel', () => {
   assert.equal(m.weights.length, m.scaler.keys.length);
   assert.ok(Number.isFinite(m.bias));
 });
+
+test('modelId separates two fits of one feature set and never invents a date', async () => {
+  const { modelId } = await import('../src/score.mjs');
+  const a = modelId({ featureSet: 'f', createdAt: '2026-12-01T00:00:00Z' });
+  const b = modelId({ featureSet: 'f', createdAt: '2026-12-02T00:00:00Z' });
+  assert.notEqual(a, b, 'a retrain must be a new group in review-stats');
+  assert.equal(modelId({ featureSet: 'f' }), 'f@unversioned');
+  assert.equal(modelId(null), 'unknown@unversioned');
+});

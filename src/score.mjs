@@ -48,6 +48,18 @@ export function loadModel(path = DEFAULT_MODEL) {
   return m;
 }
 
+/**
+ * A name for the weights a clip was scored by, stored on its queue row.
+ *
+ * `createdAt` is the training run's timestamp, so two fits of the same feature
+ * set get different ids and a retrain shows up as a new group in review-stats
+ * rather than being averaged into the old one. An artifact without it (a
+ * hand-built one) is 'unversioned' rather than a made-up date.
+ */
+export function modelId(model) {
+  return `${model?.featureSet ?? 'unknown'}@${model?.createdAt ?? 'unversioned'}`;
+}
+
 /** A scorer over already-built feature rows. */
 export function scorerFor(model) {
   const scaler = { keys: model.scaler.keys, min: model.scaler.min, max: model.scaler.max };

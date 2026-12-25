@@ -343,7 +343,7 @@ export const replayRow = (det, row) => advance(det, row, row.t);
  * they diverge the two paths produce differently-framed clips and the
  * comparison stops being about detection.
  */
-export function toCandidate(fired, { reactionLagMs = 3500, preRollMs = 14000, postRollMs = 16000 } = {}) {
+export function toCandidate(fired, { reactionLagMs = 3500, preRollMs = 14000, postRollMs = 16000, threshold = null, model = null } = {}) {
   const onsetAt = fired.t - reactionLagMs;
   return {
     id: `mdl_${fired.t}`,
@@ -354,6 +354,13 @@ export function toCandidate(fired, { reactionLagMs = 3500, preRollMs = 14000, po
     clipEndAt: onsetAt + postRollMs,
     durationMs: preRollMs + postRollMs,
     modelScore: Number(fired.score.toFixed(4)),
+    // The operating point and the weights this fire was made under. The score
+    // alone cannot be compared across days: a channel's threshold is re-solved
+    // as it runs and every retrain shifts what a given score means, so an
+    // approval rate is only attributable to a model change if both travel with
+    // the clip into the queue (src/reviewstats.mjs byModel).
+    threshold: Number.isFinite(threshold) ? Number(threshold.toFixed(4)) : null,
+    model,
     // How long after the chosen moment the detector committed. This is the
     // latency the settle window buys the peak with.
     decisionLagMs: fired.decidedAt - fired.t,

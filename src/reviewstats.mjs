@@ -100,6 +100,10 @@ export function reviewStats(rows, { minEvents = MIN_EVENTS, now = Date.now() } =
     pooled: summarise(decided, minEvents),
     byChannel: by(i => i.row.channel),
     bySource: by(i => i.row.source ?? 'unknown'),
+    // Which weights made the clip. Rows queued before this was recorded have
+    // none and say so, rather than being folded into whichever model is
+    // current: that would credit today's fit with last month's taste.
+    byModel: by(i => i.row.model ?? (i.row.source === 'heuristic' ? 'heuristic' : 'unknown')),
     // Day of the DECISION: that is when the operator's taste was applied, and
     // it is what a threshold change on a given date should be compared against.
     byDay: by(i => new Date(i.decision.at).toISOString().slice(0, 10)),
