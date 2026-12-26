@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { enqueue, approve, readQueue, setState } from '../src/queue.mjs';
@@ -184,6 +184,21 @@ test('if the queue cannot record a live upload, say so loudly and stop', async (
     upload: async () => { setState(a, 'posted', { platform: 'youtube', url: 'u' }, q); return { id: 'v', url: 'https://youtube.com/shorts/v' }; },
   };
   await assert.rejects(postApproved({ poster, queuePath: q, dryRun: false }), /IS LIVE at https:\/\/youtube\.com\/shorts\/v/);
+});
+
+test('if the queue cannot record a FAILED upload, the platform answer survives and a maybe-live is called out', async () => {
+  const { q, mk } = setup();
+  const a = mk(1); approve(a, undefined, q);
+  const poster = {
+    platform: 'youtube',
+    upload: async () => {
+      // Make the queue unreadable mid-upload, as a full or locked disk would.
+      rmSync(q); mkdirSync(q);
+      throw Object.assign(new Error('youtube upload sent its bytes but never got a definite answer'), { maybeLive: true });
+    },
+  };
+  await assert.rejects(postApproved({ poster, queuePath: q, dryRun: false }),
+    /never got a definite answer.*still approved.*MAY BE LIVE/s);
 });
 
 // ---- the render that produced no picture -----------------------------------

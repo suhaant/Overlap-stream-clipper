@@ -357,7 +357,17 @@ export async function postApproved({
       out = await poster.upload({ path: row.clipPath, row });
     } catch (e) {
       // `failed` is not terminal, so a person can re-approve after fixing the cause.
-      setState(row.id, 'failed', { note: e.message.slice(0, 200), platform: poster.platform }, queuePath);
+      try {
+        setState(row.id, 'failed', { note: e.message.slice(0, 200), platform: poster.platform }, queuePath);
+      } catch (writeErr) {
+        // The queue is unwritable (disk full, file locked), so the row stays
+        // `approved` and the next run would upload it again. Left to propagate,
+        // the fs error would also replace what the platform said, and for a
+        // maybe-live upload that was the one line that mattered.
+        throw new Error(`${row.id} upload failed (${e.message}) and the queue could not record it ` +
+          `(${writeErr.message}); the row is still approved` +
+          (e.maybeLive ? ', and the video MAY BE LIVE: check the account before running again' : ''));
+      }
       results.push({ id: row.id, status: 'failed', error: e.message, quota: !!e.quota });
       log(`failed ${row.id}: ${e.message}`);
       // Quota and auth would fail every later clip identically; a maybe-live
