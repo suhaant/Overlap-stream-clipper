@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
+import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { readFile as fsReadFile, stat as fsStat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { probeVideo, unusableReason, MIN_CLIP_SECONDS } from './probe.mjs';
-import { list, markPosted, setState } from './queue.mjs';
+import { QUEUE_PATH, list, markPosted, setState } from './queue.mjs';
 
 // Re-exported: the probe moved to probe.mjs so render.mjs can use it without importing the poster.
 export { probeVideo, MIN_CLIP_SECONDS };
@@ -319,7 +320,53 @@ export function youtubePoster({
  * put in the thrown error and returned in the result, and the loop stops
  * rather than carrying on with a queue it can no longer trust.
  */
-export async function postApproved({
+/**
+ * One live posting run at a time per queue.
+ *
+ * `postApproved` reads the approved rows once and then uploads them over
+ * minutes. A second run started in that window (a cron firing while a person
+ * runs it by hand, or a re-run after a terminal hang) sees the same rows still
+ * `approved` and uploads each a second time: duplicate videos on a real
+ * account, which cannot be un-seen. Exclusive creation of a lock file is the
+ * one primitive that is atomic across processes without a dependency. A lock
+ * whose owner is dead is taken over, because a crashed run must not block
+ * posting until someone finds a file to delete.
+ */
+export function acquirePostLock(path) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(path, 'wx');
+      writeSync(fd, String(process.pid));
+      closeSync(fd);
+      return () => { try { unlinkSync(path); } catch { /* already gone */ } };
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let pid = NaN;
+      try { pid = Number(readFileSync(path, 'utf8')); } catch { continue; }   // vanished: try again
+      let alive = true;
+      // Signal 0 only tests existence; EPERM means it exists under another user.
+      if (Number.isInteger(pid) && pid > 0) {
+        try { process.kill(pid, 0); } catch (k) { alive = k.code === 'EPERM'; }
+      } else {
+        alive = false;   // empty or garbled: a writer died between create and write
+      }
+      if (alive) throw new Error(`another post run holds ${path} (pid ${pid}); wait for it, or delete the file if you are sure it is dead`);
+      try { unlinkSync(path); } catch { /* someone else took it over first; the retry will see theirs */ }
+    }
+  }
+  throw new Error(`could not take ${path}: another run is racing for it`);
+}
+
+export async function postApproved(opts = {}) {
+  // A dry run sends nothing, so it may overlap anything.
+  if (opts.dryRun === false && opts.poster) {
+    const release = acquirePostLock(`${opts.queuePath ?? QUEUE_PATH}.post.lock`);
+    try { return await postApprovedLocked(opts); } finally { release(); }
+  }
+  return postApprovedLocked(opts);
+}
+
+async function postApprovedLocked({
   poster, queuePath, dryRun = true, limit = Infinity,
   stat = fsStat, probe = probeVideo, log = () => {},
 } = {}) {

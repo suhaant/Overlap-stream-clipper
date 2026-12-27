@@ -261,7 +261,9 @@ npm run post -- --yes            # uploads approved clips as PRIVATE to YouTube
 ```
 
 Only `approved` rows are ever uploaded, and uploads are private unless
-`--privacy` says otherwise: at ~40% precision a person has to be the gate. It needs
+`--privacy` says otherwise: at ~40% precision a person has to be the gate. Only one live
+run can hold a queue at a time (`data/queue.jsonl.post.lock`; a dead run's lock is taken
+over), so a cron and a hand run cannot upload the same clip twice. It needs
 `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` and `YOUTUBE_REFRESH_TOKEN` in `.env`.
 The protocol is tested against a fake (`tests/post.test.mjs`); it has **not** been run
 against the real API, since no credentials existed where it was written.

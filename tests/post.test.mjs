@@ -460,3 +460,29 @@ test('persistent 5xx where the session confirms nothing landed stays an ordinary
   assert.equal(res.length, 2, 'a confirmed non-upload is that clip\'s problem, so the batch carries on');
   assert.doesNotMatch(readQueue(q).get(ids[0]).note, /MAY BE LIVE/);
 });
+
+test('a second live run is refused while one holds the queue, so approved clips cannot upload twice', async () => {
+  const { q, mk } = setup();
+  approve(mk(1), undefined, q);
+  const { fetchImpl } = fakeGoogle();
+  const poster = youtubePoster({ fetchImpl, credentials: CREDS, readFile: async () => Buffer.from('a') });
+  const { writeFileSync: w } = await import('node:fs');
+  w(`${q}.post.lock`, String(process.pid));          // this process is alive: the lock is real
+  await assert.rejects(postApproved({ poster, queuePath: q, dryRun: false }), /another post run holds/);
+  assert.equal(readQueue(q).values().next().value.state, 'approved', 'nothing was touched');
+  assert.equal((await postApproved({ queuePath: q })).length, 1, 'a dry run ignores the lock');
+});
+
+test('a lock left by a dead run is taken over and released afterwards', async () => {
+  const { q, mk } = setup();
+  approve(mk(1), undefined, q);
+  const { fetchImpl } = fakeGoogle();
+  const poster = youtubePoster({ fetchImpl, credentials: CREDS, readFile: async () => Buffer.from('a') });
+  const { writeFileSync: w, existsSync } = await import('node:fs');
+  w(`${q}.post.lock`, '2147483646');                  // no such pid
+  const res = await postApproved({ poster, queuePath: q, dryRun: false });
+  assert.equal(res[0].status, 'posted');
+  assert.equal(existsSync(`${q}.post.lock`), false, 'released so the next run can start');
+  w(`${q}.post.lock`, '');                            // torn lock: writer died before writing its pid
+  assert.deepEqual(await postApproved({ poster, queuePath: q, dryRun: false }), []);
+});
