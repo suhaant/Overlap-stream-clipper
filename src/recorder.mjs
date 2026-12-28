@@ -3,6 +3,7 @@ import { createWriteStream, mkdirSync, readFileSync, writeFileSync, existsSync }
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { TwitchChat } from './chat.mjs';
+import { endsMidRecord } from './jsonl.mjs';
 
 /**
  * CHAT RECORDER.
@@ -134,7 +135,13 @@ export class ChatRecorder extends EventEmitter {
     if (key !== this.currentHour) {
       this.stream?.end();
       this.currentHour = key;
-      this.stream = createWriteStream(join(this.dir, `${key}.jsonl`), { flags: 'a' });
+      const path = join(this.dir, `${key}.jsonl`);
+      this.stream = createWriteStream(path, { flags: 'a' });
+      // A recorder killed mid-write leaves a torn last line. Appending straight
+      // after it glues our first record onto the tail, the pair fail to parse,
+      // and chatlog drops BOTH: one real message lost per crash, and it lands
+      // on the first record of the restart, the one that proves we came back.
+      if (endsMidRecord(path)) this.stream.write('\n');
       this.stream.on('error', (e) => this.emit('error', e));
       this.emit('rotate', { channel: this.channel, hour: key });
     }

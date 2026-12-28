@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs';
+import { closeSync, createReadStream, existsSync, fstatSync, openSync, readSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 /**
@@ -31,4 +31,22 @@ export async function readJsonl(path) {
     }
   }
   return rows;
+}
+
+/**
+ * True when the file is non-empty and its last byte is not a newline, i.e. a
+ * writer died mid-record. Whoever appends next must start a fresh line first,
+ * or the new record is glued onto the torn tail and both parse as one broken
+ * line and are dropped.
+ */
+export function endsMidRecord(path) {
+  if (!existsSync(path)) return false;
+  const fd = openSync(path, 'r');
+  try {
+    const { size } = fstatSync(fd);
+    if (size === 0) return false;
+    const b = Buffer.alloc(1);
+    readSync(fd, b, 0, 1, size - 1);
+    return b[0] !== 0x0a;
+  } finally { closeSync(fd); }
 }

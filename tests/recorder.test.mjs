@@ -138,3 +138,27 @@ test('a raid notice is recorded, stamped on Twitch\'s clock, and is not a gap', 
     TwitchChat.prototype.connect = realConnect;
   }
 });
+
+test('a restart after a crash does not glue its first record onto the torn line', async () => {
+  const dir = scratch();
+  process.env.RECORDER_SALT = 'fixed';
+  const hour = Date.UTC(2026, 10, 22, 14, 0, 0);
+  const file = join(dir, 'testchan', '20261122-14.jsonl');
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  mkdirSync(join(dir, 'testchan'), { recursive: true });
+  // What a kill mid-write leaves: one whole record, then half of another.
+  writeFileSync(file, JSON.stringify({ t: hour, u: 'a', x: 'whole', e: 0, s: 0 }) + '\n{"t":' + (hour + 1));
+
+  const r = new ChatRecorder('testchan', { dir });
+  r.buffer.push({ t: hour + 5000, u: 'b', x: 'after restart', e: 0, s: 0 });
+  r.flush();
+  await new Promise(res => setTimeout(res, 50));
+
+  const parsed = [];
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (!line) continue;
+    try { parsed.push(JSON.parse(line)); } catch { /* the torn line itself */ }
+  }
+  assert.deepEqual(parsed.map(p => p.x), ['whole', 'after restart']);
+  delete process.env.RECORDER_SALT;
+});
