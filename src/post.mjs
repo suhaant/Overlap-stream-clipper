@@ -94,7 +94,13 @@ function assertPrivacy(privacy) {
 
 export function buildMetadata(row, { privacy = 'private' } = {}) {
   assertPrivacy(privacy);
-  const hook = (row.hook || 'chat erupted at this moment').replace(/\s+/g, ' ').trim();
+  // Angle brackets and control characters are stripped because the API refuses
+  // a title containing `<` or `>` (documented as `invalidTitle`), and the hook
+  // can carry words a viewer typed or whisper heard. One such hook would
+  // otherwise fail its clip on every retry. If nothing is left, the default
+  // stands in rather than a title that is only the tag.
+  const cleaned = String(row.hook ?? '').replace(/[<>\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const hook = cleaned || 'chat erupted at this moment';
   const title = `${clamp(hook, TITLE_MAX - SHORTS_TAG.length - 1)} ${SHORTS_TAG}`;
   const lines = [];
   if (row.channel) lines.push(`From ${row.channel}'s stream.`);

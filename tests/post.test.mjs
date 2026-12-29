@@ -43,6 +43,15 @@ const setup = () => {
   return { dir, q, mk };
 };
 
+test('buildMetadata strips characters the API refuses in a title, and never ships a bare tag', () => {
+  const m = buildMetadata({ channel: 'lacy', hook: 'chat <b>LOST</b> it\u0007\nat 5 > 3' });
+  assert.ok(!/[<>\u0000-\u001f]/.test(m.snippet.title), m.snippet.title);
+  assert.match(m.snippet.title, /^chat b LOST \/b it at 5 3 #Shorts$/);
+  const bare = buildMetadata({ channel: 'lacy', hook: '<>' });
+  assert.match(bare.snippet.title, /^chat erupted at this moment #Shorts$/);
+  assert.match(buildMetadata({ hook: 42 }).snippet.title, /^42 #Shorts$/);
+});
+
 test('metadata: hook becomes the title, #Shorts always survives, default is private', () => {
   const m = buildMetadata({ channel: 'lacy', hook: 'x'.repeat(300) });
   assert.ok(m.snippet.title.length <= 100);
