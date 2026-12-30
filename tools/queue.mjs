@@ -18,7 +18,7 @@
  */
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { list, approve, reject, markPosted, counts, STATES } from '../src/queue.mjs';
+import { list, approve, reject, markPosted, counts, STATES, actionNote } from '../src/queue.mjs';
 
 const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(`--${n}`); return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : d; };
@@ -32,8 +32,7 @@ const ago = (t) => {
 };
 
 // ---- actions ---------------------------------------------------------------
-const note = args.find((a, i) => i > 0 && !a.startsWith('--') && args[i - 1]?.startsWith('--') &&
-  !['approve', 'reject', 'posted', 'open', 'platform', 'url', 'state', 'channel'].includes(args[i - 1].slice(2)));
+const note = actionNote(args);
 
 for (const [name, fn, past] of [['approve', approve, 'approved'], ['reject', reject, 'rejected']]) {
   const id = flag(name);

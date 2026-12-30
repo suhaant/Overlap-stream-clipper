@@ -101,6 +101,27 @@ export function setState(id, state, { note, platform, url } = {}, path = QUEUE_P
   return { ...cur, state, note: note ?? cur.note, platform, url };
 }
 
+/**
+ * The free-text note on a CLI action: the first bare argument that is not the
+ * value of a flag. `--reject <id> "too slow"` is the documented form, and the
+ * old check (a bare word directly after a flag) never matched it because the
+ * note follows the id, not the flag, so every rejection reason was dropped
+ * without a word and the review history lost the one field that says why.
+ */
+const VALUE_FLAGS = new Set(['approve', 'reject', 'posted', 'open', 'platform', 'url', 'state', 'channel']);
+export function actionNote(args) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a.startsWith('--')) {
+      // A value flag consumes the next word, unless that is itself a flag.
+      if (VALUE_FLAGS.has(a.slice(2)) && args[i + 1] && !args[i + 1].startsWith('--')) i++;
+      continue;
+    }
+    return a;
+  }
+  return undefined;
+}
+
 export const approve = (id, note, path) => setState(id, 'approved', { note }, path);
 export const reject = (id, note, path) => setState(id, 'rejected', { note }, path);
 

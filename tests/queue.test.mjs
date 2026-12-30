@@ -96,3 +96,13 @@ test('list filters by state and channel, oldest first', () => withQueue((p) => {
   assert.equal(list({ channel: 'kyedae' }, p)[0].channel, 'kyedae');
   assert.equal(list({}, p)[0].peakAt, 1000);
 }));
+
+test('actionNote finds the reason after the id, the documented --reject form', async () => {
+  const { actionNote } = await import('../src/queue.mjs');
+  assert.equal(actionNote(['--reject', 'a-1', 'too slow']), 'too slow');
+  assert.equal(actionNote(['--approve', 'a-1', 'nice']), 'nice');
+  assert.equal(actionNote(['--posted', 'a-1', '--platform', 'tiktok', '--url', 'https://x', 'by hand']), 'by hand');
+  assert.equal(actionNote(['--reject', 'a-1']), undefined);
+  assert.equal(actionNote(['--all']), undefined);
+  assert.equal(actionNote(['--state', 'failed', '--channel', 'ohnepixel']), undefined);
+});
