@@ -106,3 +106,20 @@ test('actionNote finds the reason after the id, the documented --reject form', a
   assert.equal(actionNote(['--all']), undefined);
   assert.equal(actionNote(['--state', 'failed', '--channel', 'ohnepixel']), undefined);
 });
+
+test('a decision logged after posted cannot undo it when the queue is read back', () => withQueue((p) => {
+  // setState checks a snapshot, so a stale review tab can still append a reject
+  // after the post record. Written raw here to reproduce that interleaving.
+  const { id } = enqueue(candidate(), p);
+  approve(id, undefined, p);
+  markPosted(id, { platform: 'youtube', url: 'https://youtu.be/x' }, p);
+  appendFileSync(p, JSON.stringify({ type: 'state', id, state: 'rejected', at: Date.now(), note: 'stale tab' }) + '\n');
+  appendFileSync(p, JSON.stringify({ type: 'state', id, state: 'approved', at: Date.now() }) + '\n');
+  const r = readQueue(p).get(id);
+  assert.equal(r.state, 'posted');
+  assert.equal(r.url, 'https://youtu.be/x');
+  assert.equal(r.note, undefined);
+  assert.deepEqual(r.history.map(h => h.state), ['approved', 'posted']);
+  assert.equal(counts(p).posted, 1);
+  assert.equal(list({ state: 'approved' }, p).length, 0, 'it must not come back up for a second upload');
+}));

@@ -74,6 +74,12 @@ export function readQueue(path = QUEUE_PATH) {
     } else if (row.type === 'state') {
       const cur = out.get(row.id);
       if (!cur) continue;
+      // setState refuses to leave `posted`, but it checks a snapshot and then
+      // appends: a review tab open during an upload can still land a reject
+      // or approve after the post record. Folding it in would report a clip
+      // that is live on the account as rejected (or re-approve it for a
+      // second upload), so the log's own order does not get to undo `posted`.
+      if (TERMINAL.has(cur.state)) continue;
       cur.history.push({ state: row.state, at: row.at, note: row.note });
       cur.state = row.state;
       if (row.note !== undefined) cur.note = row.note;
