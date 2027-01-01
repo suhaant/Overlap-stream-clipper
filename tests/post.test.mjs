@@ -495,3 +495,22 @@ test('a lock left by a dead run is taken over and released afterwards', async ()
   w(`${q}.post.lock`, '');                            // torn lock: writer died before writing its pid
   assert.deepEqual(await postApproved({ poster, queuePath: q, dryRun: false }), []);
 });
+
+test('a clip rejected while an earlier one is uploading is not uploaded from the stale snapshot', async () => {
+  const { q, mk } = setup();
+  const a = mk(1), b = mk(2), c = mk(3);
+  approve(a, undefined, q); approve(b, undefined, q); approve(c, undefined, q);
+  const { reject } = await import('../src/queue.mjs');
+  const uploaded = [];
+  // The reviewer rejects b and c's neighbour while a is on the wire.
+  const poster = { platform: 'youtube', async upload({ row }) {
+    uploaded.push(row.id);
+    if (row.id === a) reject(b, 'spoiler', q);
+    return { url: `https://youtube.com/shorts/${row.id}` };
+  } };
+  const res = await postApproved({ poster, queuePath: q, dryRun: false });
+  assert.deepEqual(uploaded, [a, c], 'b was rejected before its turn and never sent');
+  assert.deepEqual(res.map(r => r.status), ['posted', 'skipped', 'posted']);
+  assert.match(res[1].reason, /no longer approved \(now rejected\)/);
+  assert.equal(readQueue(q).get(b).state, 'rejected', 'the rejection stands');
+});

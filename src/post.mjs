@@ -3,7 +3,7 @@ import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:f
 import { readFile as fsReadFile, stat as fsStat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { probeVideo, unusableReason, MIN_CLIP_SECONDS } from './probe.mjs';
-import { QUEUE_PATH, list, markPosted, setState } from './queue.mjs';
+import { QUEUE_PATH, list, markPosted, readQueue, setState } from './queue.mjs';
 
 // Re-exported: the probe moved to probe.mjs so render.mjs can use it without importing the poster.
 export { probeVideo, MIN_CLIP_SECONDS };
@@ -404,6 +404,19 @@ async function postApprovedLocked({
     }
 
     if (dryRun) { results.push({ id: row.id, status: 'dry-run', bytes: size }); continue; }
+
+    // `list` above is a snapshot, and a batch runs for minutes. A person who
+    // rejects a clip in the review tab while an earlier one is uploading (a
+    // spoiler, a streamer's card on screen) has made the decision this stage
+    // exists to honour; uploading from the stale snapshot would put that clip
+    // on the account and then `markPosted` over the rejection. Asked again
+    // right before the bytes go, so the window is one read, not a whole batch.
+    const now = readQueue(queuePath).get(row.id)?.state;
+    if (now !== 'approved') {
+      results.push({ id: row.id, status: 'skipped', reason: `no longer approved (now ${now ?? 'gone'})` });
+      log(`skip ${row.id}: ${results.at(-1).reason}`);
+      continue;
+    }
 
     let out;
     try {
