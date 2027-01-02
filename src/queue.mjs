@@ -80,9 +80,14 @@ export function readQueue(path = QUEUE_PATH) {
       // that is live on the account as rejected (or re-approve it for a
       // second upload), so the log's own order does not get to undo `posted`.
       if (TERMINAL.has(cur.state)) continue;
+      // A `failed` row's note is the platform's error text. Re-approving the
+      // clip retries it, so carrying that text forward makes review show a
+      // failure the clip no longer has. Only an explicit new note replaces it.
+      const leavesFailure = cur.state === 'failed' && row.state !== 'failed';
       cur.history.push({ state: row.state, at: row.at, note: row.note });
       cur.state = row.state;
       if (row.note !== undefined) cur.note = row.note;
+      else if (leavesFailure) delete cur.note;
       if (row.platform) cur.platform = row.platform;
       if (row.url) cur.url = row.url;
     }
@@ -104,7 +109,8 @@ export function setState(id, state, { note, platform, url } = {}, path = QUEUE_P
   if (!cur) throw new Error(`no such candidate: ${id}`);
   if (TERMINAL.has(cur.state)) throw new Error(`${id} is ${cur.state}, which is final`);
   append(path, { type: 'state', id, state, at: Date.now(), note, platform, url });
-  return { ...cur, state, note: note ?? cur.note, platform, url };
+  const keep = cur.state === 'failed' && state !== 'failed' ? undefined : cur.note;
+  return { ...cur, state, note: note ?? keep, platform, url };
 }
 
 /**

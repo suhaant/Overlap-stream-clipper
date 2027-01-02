@@ -123,3 +123,17 @@ test('a decision logged after posted cannot undo it when the queue is read back'
   assert.equal(counts(p).posted, 1);
   assert.equal(list({ state: 'approved' }, p).length, 0, 'it must not come back up for a second upload');
 }));
+
+test('re-approving a failed clip drops the old failure text but keeps a new note', () => withQueue((p) => {
+  const { id } = enqueue(candidate(), p);
+  approve(id, undefined, p);
+  setState(id, 'failed', { note: 'quotaExceeded' }, p);
+  assert.equal(readQueue(p).get(id).note, 'quotaExceeded');
+  const again = approve(id, undefined, p);
+  assert.equal(again.note, undefined, 'the value returned must agree with the fold');
+  assert.equal(readQueue(p).get(id).note, undefined);
+  setState(id, 'failed', { note: 'uploadLimitExceeded' }, p);
+  approve(id, 'retry tomorrow', p);
+  assert.equal(readQueue(p).get(id).note, 'retry tomorrow');
+  assert.deepEqual(readQueue(p).get(id).history.map(h => h.note), [undefined, 'quotaExceeded', undefined, 'uploadLimitExceeded', 'retry tomorrow']);
+}));
